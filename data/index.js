@@ -3601,10 +3601,7 @@ class Somfy {
         let overlay = typeof div === 'undefined' ? undefined : ui.waitMessage(div);
         putJSONSync('/setPaired', obj, (err, shade) => {
             if (overlay) overlay.remove();
-            if (err) {
-                console.log(err);
-                ui.errorMessage(err.message);
-            }
+            if (err) ui.serviceError(err);
             else if (div) {
                 console.log(shade);
                 this.showEditShade(true);
