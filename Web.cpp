@@ -2502,10 +2502,12 @@ void Web::begin() {
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       somfy_frame_t frame;
       uint8_t repeats = 0;
+      // Sans commande, frame.cmd (non initialisé) aurait émis un octet de pile quelconque : refusé plus bas.
+      String scmd;
       if (server.hasArg("address")) {
         frame.remoteAddress = atoi(server.arg("address").c_str());
         if (server.hasArg("encKey")) frame.encKey = atoi(server.arg("encKey").c_str());
-        if (server.hasArg("command")) frame.cmd = translateSomfyCommand(server.arg("command"));
+        scmd = server.arg("command");
         if (server.hasArg("rcode")) frame.rollingCode = atoi(server.arg("rcode").c_str());
         if (server.hasArg("repeats")) repeats = atoi(server.arg("repeats").c_str());
       }
@@ -2518,21 +2520,20 @@ void Web::begin() {
         }
         else {
           JsonObject obj = doc.as<JsonObject>();
-          String scmd;
           if (obj.containsKey("address")) frame.remoteAddress = obj["address"];
           if (obj.containsKey("command")) scmd = obj["command"].as<String>();
           if (obj.containsKey("repeats")) repeats = obj["repeats"];
           if (obj.containsKey("rcode")) frame.rollingCode = obj["rcode"];
           if (obj.containsKey("encKey")) frame.encKey = obj["encKey"];
-          frame.cmd = translateSomfyCommand(scmd.c_str());
         }
       }
-      if (frame.remoteAddress > 0 && frame.rollingCode > 0) {
+      if (frame.remoteAddress > 0 && frame.rollingCode > 0 && scmd.length() > 0) {
+        frame.cmd = translateSomfyCommand(scmd);
         somfy.sendFrame(frame, repeats);
         server.send(200, _encoding_json, F("{\"status\":\"SUCCESS\",\"desc\":\"Command Sent\"}"));
       }
       else
-        sendError(server, 400, "No address or rolling code provided");
+        sendError(server, 400, "No address, rolling code or command provided");
     }
     else sendError(server, 405, "Invalid Http method");
     });
