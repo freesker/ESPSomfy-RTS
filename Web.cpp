@@ -1063,7 +1063,8 @@ void Web::handleDownloadFirmware(WebServer &server) {
     return;
   }
   GitRelease *rel = nullptr;
-  const char *ver = server.arg("ver").c_str();
+  String verArg = server.arg("ver"); // arg() renvoie une copie : elle doit vivre tant que ver est lu.
+  const char *ver = verArg.c_str();
   if(strcmp(ver, "latest") == 0) rel = &repo->releases[0];
   else if(strcmp(ver, "main") == 0) rel = &repo->releases[GIT_MAX_RELEASES];
   else {
