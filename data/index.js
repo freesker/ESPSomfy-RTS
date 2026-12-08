@@ -4388,6 +4388,7 @@ class Firmware {
                     err.service = `GET /backup`;
                     if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
                     console.log('Done');
+                    handleUnauthorized(status);
                     reject(err);
                 }
                 else {
@@ -4411,6 +4412,7 @@ class Firmware {
                 reject({ htmlError: xhr.status, service: 'GET /backup' });
             };
             xhr.open('GET', baseUrl.length > 0 ? `${baseUrl}/backup` : '/backup', true);
+            xhr.setRequestHeader('apikey', security.apiKey);
             xhr.send();
         });
     }
