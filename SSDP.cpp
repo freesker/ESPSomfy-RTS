@@ -686,10 +686,9 @@ void SSDPClass::_processRequest(AsyncUDPPacket &p) {
       this->_printPacket(&pkt);
       #endif
       // UPnP impose une réponse unicast vers l'émetteur du M-SEARCH, différée de MX secondes au plus.
-      if(pkt.type == MULTICAST) 
-        this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root, pkt.mx);
-      else 
-        this->_sendResponse(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root);
+      // Une requête unicast passe aussi par la file (délai nul) : la réponse est construite dans loop(),
+      // pas dans la tâche AsyncUDP dont la pile est réduite et qui partagerait m_usn avec les NOTIFY.
+      this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root, pkt.type == MULTICAST ? pkt.mx : 0);
     }
     else {
       UPNPDeviceType *dev = nullptr;
@@ -704,11 +703,7 @@ void SSDPClass::_processRequest(AsyncUDPPacket &p) {
         this->_printPacket(&pkt);
         DEBUG_SSDP.println("--------------   ACCEPT   --------------------");
         #endif
-        if(pkt.type == MULTICAST)
-          this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root, pkt.mx);
-        else {
-          this->_sendResponse(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root);
-        }
+        this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root, pkt.type == MULTICAST ? pkt.mx : 0);
       }
     }
   }
