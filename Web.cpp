@@ -1078,6 +1078,12 @@ void Web::handleDownloadFirmware(WebServer &server) {
     sendError(server, 404, "Release not found in repo.");
     return;
   }
+  // Le firmware n'est flashé que si l'image du système de fichiers est publiée avec lui.
+  if(!rel->main && !rel->hasFS) {
+    delete repo;
+    sendError(server, 409, "Release has no filesystem image.");
+    return;
+  }
   JsonResponse resp;
   resp.beginResponse(&server, g_content, sizeof(g_content));
   resp.beginObject();

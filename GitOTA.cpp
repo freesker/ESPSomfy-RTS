@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <mbedtls/sha256.h>
 #include <esp_task_wdt.h>
+#include <esp_ota_ops.h>
 #include "Log.h"
 #include "ConfigSettings.h"
 #include "GitOTA.h"
@@ -583,11 +584,18 @@ bool GitUpdater::beginUpdate(const char *version) {
     remountAfterFilesystemUpdate();
     this->lockFS = false;
     if(this->error == 0) settings.fwVersion.parse(version);
+    else {
+      // Sans son système de fichiers, le nouveau firmware démarrerait avec l'interface de l'ancienne
+      // version : le firmware en service reste celui de démarrage, l'erreur est signalée sans redémarrer.
+      esp_ota_set_boot_partition(esp_ota_get_running_partition());
+    }
     delay(100);
     LOG_ILN("Committing Configuration...");
     somfy.commit();
-    rebootDelay.reboot = true;
-    rebootDelay.rebootTime = millis() + 500;
+    if(this->error == 0) {
+      rebootDelay.reboot = true;
+      rebootDelay.rebootTime = millis() + 500;
+    }
   }
   this->status = GIT_UPDATE_COMPLETE;
   this->emitUpdateCheck();
