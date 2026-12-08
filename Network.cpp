@@ -193,7 +193,12 @@ void Network::loop() {
   mqtt.loop();
   if(settings.ssdpBroadcast && this->connected()) {
     // Après un échec de listenMulticast, nouvel essai toutes les 30 s et non à chaque passage de loop().
-    if(!SSDP.isStarted && reached(this->ssdpRetryAt) && !SSDP.begin()) this->ssdpRetryAt = millis() + 30000;
+    // Le délai ne s'applique qu'après un échec : une échéance initialisée à 0 testée par reached()
+    // restait non atteinte entre 24,8 et 49,7 jours de fonctionnement.
+    if(!SSDP.isStarted && (!this->ssdpFailed || elapsed(this->ssdpFailedAt, 30000))) {
+      this->ssdpFailed = !SSDP.begin();
+      this->ssdpFailedAt = millis();
+    }
     if(SSDP.isStarted) SSDP.loop();
   }
   else if(!settings.ssdpBroadcast && SSDP.isStarted) SSDP.end();
