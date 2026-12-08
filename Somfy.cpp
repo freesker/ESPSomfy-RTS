@@ -4569,7 +4569,6 @@ void Transceiver::clearReceived(void) {
       attachInterrupt(interruptPin, handleReceive, CHANGE);
 }
 void Transceiver::enableReceive(void) {
-    uint32_t timing = millis();
     if(rxmode > 0) return;
     if(this->config.enabled) {
       rxmode = 1;
@@ -4578,7 +4577,7 @@ void Transceiver::enableReceive(void) {
       ELECHOUSE_cc1101.SetRx();
       //attachInterrupt(interruptPin, handleReceive, FALLING);
       attachInterrupt(interruptPin, handleReceive, CHANGE);
-      LOG_DF("Enabled receive on Pin #%d Timing: %ld\n", this->config.RXPin, millis() - timing);
+      LOG_DF("Enabled receive on Pin #%d\n", this->config.RXPin);
     }
 }
 void Transceiver::disableReceive(void) { 
