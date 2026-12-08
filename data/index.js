@@ -257,6 +257,10 @@ function handleUnauthorized(status) {
         security.authUser();
     }
 }
+// Signale l'échec d'une commande ; un 401 ramène déjà l'écran de connexion.
+function commandError(err) {
+    if (err && err.htmlError !== 401) ui.serviceError(err);
+}
 // Variante « promesse » de getJSONSync pour enchaîner les chargements avec await.
 function getJSONAsync(url, cb) {
     return new Promise((resolve) => {
@@ -346,6 +350,7 @@ function getText(url, cb) {
             err.htmlError = status;
             err.service = `GET ${url}`;
             if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
+            handleUnauthorized(status);
             cb(err, null);
         }
         else
@@ -383,6 +388,7 @@ function postJSONSync(url, data, cb) {
                 err.service = `POST ${url}`;
                 err.data = data;
                 if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
+                handleUnauthorized(status);
                 cb(err, null);
             }
             else {
@@ -419,6 +425,7 @@ function putJSON(url, data, cb) {
             err.service = `PUT ${url}`;
             err.data = data;
             if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
+            handleUnauthorized(status);
             cb(err, null);
         }
         else {
@@ -455,6 +462,7 @@ function putJSONSync(url, data, cb) {
                 err.service = `PUT ${url}`;
                 err.data = data;
                 if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
+                handleUnauthorized(status);
                 cb(err, null);
             }
             else {
@@ -1921,6 +1929,7 @@ class Wifi {
         putJSON('/connectwifi', obj, (err, response) => {
             overlay.remove();
             document.getElementById('btnConnectWiFi').classList.remove('disabled');
+            commandError(err);
             console.log(response);
 
         });
@@ -2795,6 +2804,7 @@ class Somfy {
         putJSON('/setMyPosition', { shadeId: shadeId, pos: pos, tilt: tilt }, (err, response) => {
             this.closeShadePositioners();
             overlay.remove();
+            commandError(err);
             console.log(response);
         });
     }
@@ -3479,7 +3489,8 @@ class Somfy {
                     let prompt = ui.promptMessage(`Are you sure you want to delete this shade?`, () => {
                         ui.clearErrors();
                         putJSONSync('/deleteShade', { shadeId: shadeId }, (err, shade) => {
-                            this.updateShadeList();
+                            if (err) commandError(err);
+                            else this.updateShadeList();
                             prompt.remove;
                         });
                     });
@@ -3520,7 +3531,7 @@ class Somfy {
     sendPairCommand(shadeId) {
         putJSON('/pairShade', { shadeId: shadeId }, (err, shade) => {
             if (err) {
-                console.log(err);
+                commandError(err);
             }
             else {
                 console.log(shade);
@@ -3783,6 +3794,7 @@ class Somfy {
             if (typeof repeat === 'number') obj.repeat = parseInt(repeat);
         }
         putJSON('/shadeCommand', obj, (err, shade) => {
+            commandError(err);
             if (typeof cb === 'function') cb(err, shade);
         });
     }
@@ -3881,6 +3893,7 @@ class Somfy {
         if (isNaN(parseInt(command, 10))) obj.command = command;
         if (typeof repeat === 'number') obj.repeat = parseInt(repeat);
         putJSON('/groupCommand', obj, (err, group) => {
+            commandError(err);
             if (typeof cb === 'function') cb(err, group);
         });
     }
@@ -3888,10 +3901,12 @@ class Somfy {
         console.log(`Sending Tilt command ${shadeId}-${command}`);
         if (isNaN(parseInt(command, 10)))
             putJSON('/tiltCommand', { shadeId: shadeId, command: command }, (err, shade) => {
+                commandError(err);
                 if (typeof cb === 'function') cb(err, shade);
             });
         else
             putJSON('/tiltCommand', { shadeId: shadeId, target: parseInt(command, 10) }, (err, shade) => {
+                commandError(err);
                 if (typeof cb === 'function') cb(err, shade);
             });
     }
