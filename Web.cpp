@@ -1890,6 +1890,7 @@ void Web::begin() {
               }
               else {
                 sendError(server, 400, "Remote address not provided.");
+                return;
               }
               JsonResponse resp;
               resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -1930,6 +1931,7 @@ void Web::begin() {
               }
               else {
                 sendError(server, 400, "Remote address not provided.");
+                return;
               }
               JsonResponse resp;
               resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -2066,10 +2068,10 @@ void Web::begin() {
         else {
           JsonObject obj = doc.as<JsonObject>();
           if (obj.containsKey("roomId")) roomId = obj["roomId"];
-          else sendError(server, 400, "No room id was supplied.");
+          else { sendError(server, 400, "No room id was supplied."); return; }
         }
       }
-      else sendError(server, 400, "No room object supplied.");
+      else { sendError(server, 400, "No room object supplied."); return; }
     }
     SomfyRoom* room = somfy.getRoomById(roomId);
     if (!room) sendError(server, 404, "Room with the specified id not found.");
@@ -2131,7 +2133,7 @@ void Web::begin() {
         else {
           JsonObject obj = doc.as<JsonObject>();
           if (obj.containsKey("groupId")) groupId = obj["groupId"];
-          else sendError(server, 400, "No group id was supplied.");
+          else { sendError(server, 400, "No group id was supplied."); return; }
         }
       }
       else { sendError(server, 400, "No group object supplied."); return; }
