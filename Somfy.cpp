@@ -3937,7 +3937,6 @@ bool SomfyShadeController::deleteShade(uint8_t shadeId) {
 bool SomfyShadeController::deleteRoom(uint8_t roomId) {
   for(uint8_t i = 0; i < SOMFY_MAX_ROOMS; i++) {
     if(this->rooms[i].roomId == roomId) {
-      rooms[i].unpublish();
       for(uint8_t j = 0; j < SOMFY_MAX_SHADES; j++) {
         if(shades[j].roomId == roomId) {
           shades[j].roomId = 0;
@@ -3951,6 +3950,7 @@ bool SomfyShadeController::deleteRoom(uint8_t roomId) {
         }
       }
       rooms[i].emitState("roomRemoved");
+      rooms[i].unpublish(); // Après emitState, qui republie les topics retenus de la pièce.
       this->rooms[i].clear();
     }
   }
