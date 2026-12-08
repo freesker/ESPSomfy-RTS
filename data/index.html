@@ -800,21 +800,21 @@
                         <div class="vr-button vr-updownmy">
                             <span>Remote Buttons</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="up" data-cmd="up" onpointerdown="somfy.sendVRCommand(this);"><i class="icss-somfy-up"></i></div>
-                                <div class="button-outline" role="button" tabindex="0" data-cmd="my" onpointerdown="somfy.sendVRCommand(this);" style="font-size: 2em; padding: 10px;"><span>my</span></div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="down" data-cmd="down" onpointerdown="somfy.sendVRCommand(this);"><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="up" data-cmd="up" onpointerdown="somfy.sendVRCommand(this, event);"><i class="icss-somfy-up"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" data-cmd="my" onpointerdown="somfy.sendVRCommand(this, event);" style="font-size: 2em; padding: 10px;"><span>my</span></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="down" data-cmd="down" onpointerdown="somfy.sendVRCommand(this, event);"><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-stop vr-80bit">
                             <span>Stop</span>
                             <div>
-                                <div class="button-outline toggle-button" role="button" tabindex="0" aria-label="stop" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="stop" onpointerdown="somfy.sendVRCommand(this);"><i class="icss-hand" style=""></i></div>
+                                <div class="button-outline toggle-button" role="button" tabindex="0" aria-label="stop" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="stop" onpointerdown="somfy.sendVRCommand(this, event);"><i class="icss-hand" style=""></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updownmy">
                             <span>Toggle Button</span>
                             <div>
-                                <div class="button-outline toggle-button" role="button" tabindex="0" aria-label="toggle" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="toggle" onpointerdown="somfy.sendVRCommand(this);"><i class="icss-somfy-toggle" style="margin-top:-4px;"></i></div>
+                                <div class="button-outline toggle-button" role="button" tabindex="0" aria-label="toggle" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="toggle" onpointerdown="somfy.sendVRCommand(this, event);"><i class="icss-somfy-toggle" style="margin-top:-4px;"></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updown vr-80bit">
@@ -826,52 +826,52 @@
                                 </div>
                             </div>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="step up" style="width:59px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="StepUp" onpointerdown="somfy.sendVRCommand(this);"><span></span><i class="icss-somfy-up" style="margin-top:4px;"></i></div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="step down" style="width:59px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="StepDown" onpointerdown="somfy.sendVRCommand(this);"><span></span><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="step up" style="width:59px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="StepUp" onpointerdown="somfy.sendVRCommand(this, event);"><span></span><i class="icss-somfy-up" style="margin-top:4px;"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="step down" style="width:59px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="StepDown" onpointerdown="somfy.sendVRCommand(this, event);"><span></span><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-favorite vr-80bit">
                             <span>Favorite</span>
                             <div>
-                                <div class="button-outline toggle-button" role="button" tabindex="0" aria-label="favorite" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="favorite" onpointerdown="somfy.sendVRCommand(this);"><i class="icss-bookmark" style=""></i></div>
+                                <div class="button-outline toggle-button" role="button" tabindex="0" aria-label="favorite" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="favorite" onpointerdown="somfy.sendVRCommand(this, event);"><i class="icss-bookmark" style=""></i></div>
                             </div>
                         </div>
 
                         <div class="vr-button vr-updown">
                             <span>Up + Down</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="up + down" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="UpDown" onpointerdown="somfy.sendVRCommand(this);"><i class="icss-somfy-up"></i><span> + </span><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="up + down" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="UpDown" onpointerdown="somfy.sendVRCommand(this, event);"><i class="icss-somfy-up"></i><span> + </span><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updownmy">
                             <span>Up + My + Down</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="up + my + down" data-cmd="MyUpDown" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" onpointerdown="somfy.sendVRCommand(this);"><span style="padding: 10px;">all</span></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="up + my + down" data-cmd="MyUpDown" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" onpointerdown="somfy.sendVRCommand(this, event);"><span style="padding: 10px;">all</span></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updown">
                             <span>My + Up</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="my + up" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="MyUp" onpointerdown="somfy.sendVRCommand(this);"><span>my</span><span> + </span><i class="icss-somfy-up"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="my + up" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="MyUp" onpointerdown="somfy.sendVRCommand(this, event);"><span>my</span><span> + </span><i class="icss-somfy-up"></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updown">
                             <span>My + Down</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="my + down" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="MyDown" onpointerdown="somfy.sendVRCommand(this);"><span>my</span><span> + </span><i class="icss-somfy-down"></i></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="my + down" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="MyDown" onpointerdown="somfy.sendVRCommand(this, event);"><span>my</span><span> + </span><i class="icss-somfy-down"></i></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updown">
                             <span>Prog</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="Prog" onpointerdown="somfy.sendVRCommand(this);"><span>prog</span></div>
+                                <div class="button-outline" role="button" tabindex="0" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="Prog" onpointerdown="somfy.sendVRCommand(this, event);"><span>prog</span></div>
                             </div>
                         </div>
                         <div class="vr-button vr-updown">
                             <span>Sun Flag</span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="sun flag on" style="width: 59px; text-align: center; border-radius: 33%; font-size: 2em; padding: 10px; height: 52px;" data-cmd="SunFlag" onpointerdown="somfy.sendVRCommand(this);"><div class="button-sunflag" data-on="true" style="margin:0px;margin-left:4px;"><i class="icss-sun-c" style="background:white;"></i><i class="icss-sun-o" style="left:0px;color:white;"></i></div></div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="sun flag off" style="width: 59px; text-align: center; border-radius: 33%; font-size: 2em; padding: 10px; height: 52px;" data-cmd="Flag" onpointerdown="somfy.sendVRCommand(this);"><div class="button-sunflag" data-on="false" style="margin:0px;margin-left:4px;"><i class="icss-sun-c" style="background:transparent;"></i><i class="icss-sun-o" style="left:0px;color:white;"></i></div></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="sun flag on" style="width: 59px; text-align: center; border-radius: 33%; font-size: 2em; padding: 10px; height: 52px;" data-cmd="SunFlag" onpointerdown="somfy.sendVRCommand(this, event);"><div class="button-sunflag" data-on="true" style="margin:0px;margin-left:4px;"><i class="icss-sun-c" style="background:white;"></i><i class="icss-sun-o" style="left:0px;color:white;"></i></div></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="sun flag off" style="width: 59px; text-align: center; border-radius: 33%; font-size: 2em; padding: 10px; height: 52px;" data-cmd="Flag" onpointerdown="somfy.sendVRCommand(this, event);"><div class="button-sunflag" data-on="false" style="margin:0px;margin-left:4px;"><i class="icss-sun-c" style="background:transparent;"></i><i class="icss-sun-o" style="left:0px;color:white;"></i></div></div>
                             </div>
                         </div>
                         <div class="vr-button">
@@ -889,7 +889,7 @@
                                 </span>
                             </span>
                             <div>
-                                <div class="button-outline" role="button" tabindex="0" aria-label="send sensor" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="Sensor" onpointerdown="somfy.sendVRCommand(this);"><div class="button-sunflag" data-on="false" style="margin:0px;"></div><span>send</span></div>
+                                <div class="button-outline" role="button" tabindex="0" aria-label="send sensor" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="Sensor" onpointerdown="somfy.sendVRCommand(this, event);"><div class="button-sunflag" data-on="false" style="margin:0px;"></div><span>send</span></div>
                             </div>
                         </div>
                     </div>

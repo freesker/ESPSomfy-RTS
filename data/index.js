@@ -3817,7 +3817,16 @@ class Somfy {
             if (typeof cb === 'function') cb(err, group);
         });
     }
-    sendVRCommand(el) {
+    sendVRCommand(el, evt) {
+        // Au doigt ou au stylet, pointerdown part avant que le navigateur sache si le geste
+        // est un défilement : on attend pointerup, remplacé par pointercancel en cas de défilement.
+        if (evt && evt.pointerType && evt.pointerType !== 'mouse') {
+            let fnUp = () => { el.removeEventListener('pointercancel', fnCancel); this.sendVRCommand(el); };
+            let fnCancel = () => { el.removeEventListener('pointerup', fnUp); };
+            el.addEventListener('pointerup', fnUp, { once: true });
+            el.addEventListener('pointercancel', fnCancel, { once: true });
+            return;
+        }
         let pnl = document.getElementById('divVirtualRemote');
         let dd = pnl.querySelector('#selVRMotor');
         let opt = dd.selectedOptions[0];
