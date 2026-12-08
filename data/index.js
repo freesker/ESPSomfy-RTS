@@ -1868,6 +1868,11 @@ class Wifi {
         let pnl = document.getElementById('divNetAdapter');
         let obj = ui.fromElement(pnl);
         obj.connType = obj.ethernet.hardwired ? (obj.ethernet.wirelessFallback ? 3 : 2) : 1;
+        // Le firmware ignore sans erreur une clé de 1 à 7 caractères et une clé vide ouvre le hotspot.
+        if (obj.wifi && !/^[\x20-\x7e]{8,63}$/.test(obj.wifi.apPassphrase || '')) {
+            ui.errorMessage('Invalid Passphrase').querySelector('.sub-message').innerHTML = 'The fallback hotspot passphrase must be 8 to 63 ASCII characters.';
+            return;
+        }
         console.log(obj);
         if (obj.connType >= 2) {
             let boardType = this.ethBoardTypes.find(elem => obj.ethernet.boardType === elem.val);
