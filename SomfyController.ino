@@ -83,7 +83,7 @@ void setup() {
 void loop() {
   // put your main code here, to run repeatedly:
   //uint32_t heap = ESP.getFreeHeap();
-  if(rebootDelay.reboot && millis() > rebootDelay.rebootTime) {
+  if(rebootDelay.reboot && reached(rebootDelay.rebootTime)) {
     LOG_I("Rebooting after ");
     LOG_I(rebootDelay.rebootTime);
     LOG_ILN("ms");
