@@ -2006,7 +2006,7 @@ void SomfyShade::processWaitingFrame() {
       case somfy_commands::Up:
         if(this->tiltType == tilt_types::tiltmotor) { // Theoretically this should get here unless it does have a tilt motor.
           if(this->lastFrame.repeats >= TILT_REPEATS) {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_tiltTarget(dir > 0 ? 100.0f : 0.0f);
             this->setTiltMovement(dir);
             this->lastFrame.processed = true;
@@ -2019,7 +2019,7 @@ void SomfyShade::processWaitingFrame() {
             this->emitCommand(cmd, "remote", this->lastFrame.remoteAddress);
           }
           else {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_target(dir > 0 ? 100 : 0);
             this->setMovement(dir);
             this->lastFrame.processed = true;
@@ -2032,7 +2032,7 @@ void SomfyShade::processWaitingFrame() {
         }
         else if(this->tiltType == tilt_types::euromode) {
           if(this->lastFrame.repeats >= TILT_REPEATS) {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_target(dir > 0 ? 100.0f : 0.0f);
             this->setMovement(dir);
             this->lastFrame.processed = true;
@@ -2045,7 +2045,7 @@ void SomfyShade::processWaitingFrame() {
             this->emitCommand(cmd, "remote", this->lastFrame.remoteAddress);
           }
           else {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_tiltTarget(dir > 0 ? 100 : 0);
             this->setTiltMovement(dir);
             this->lastFrame.processed = true;
