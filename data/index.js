@@ -304,7 +304,9 @@ function getJSONSync(url, cb) {
     let overlay = ui.waitMessage(document.getElementById('divContainer'));
     let xhr = new XMLHttpRequest();
     xhr.responseType = 'json';
+    // L'overlay est retiré avant le callback : une exception dans celui-ci ne doit pas bloquer l'interface.
     xhr.onload = () => {
+        if (typeof overlay !== 'undefined') overlay.remove();
         let status = xhr.status;
         if (status !== 200) {
             let err = xhr.response || {};
@@ -317,17 +319,16 @@ function getJSONSync(url, cb) {
         else {
             cb(null, xhr.response);
         }
-        if (typeof overlay !== 'undefined') overlay.remove();
     };
     
     xhr.onerror = (evt) => {
+        if (typeof overlay !== 'undefined') overlay.remove();
         let err = {
             htmlError: xhr.status || 500,
             service: `GET ${url}`
         };
         if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
         cb(err, null);
-        if (typeof overlay !== 'undefined') overlay.remove();
     };
     xhr.onabort = (evt) => {
         console.log('Aborted');
@@ -380,6 +381,7 @@ function postJSONSync(url, data, cb) {
         xhr.setRequestHeader('Accept', 'application/json');
         xhr.setRequestHeader('apikey', security.apiKey);
         xhr.onload = () => {
+            overlay.remove();
             let status = xhr.status;
             console.log(xhr);
             if (status !== 200) {
@@ -394,9 +396,9 @@ function postJSONSync(url, data, cb) {
             else {
                 cb(null, xhr.response);
             }
-            overlay.remove();
         };
         xhr.onerror = (evt) => {
+            overlay.remove();
             console.log(xhr);
             let err = {
                 htmlError: xhr.status || 500,
@@ -404,10 +406,9 @@ function postJSONSync(url, data, cb) {
             };
             if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
             cb(err, null);
-            overlay.remove();
         };
         xhr.send(fd);
-    } catch (err) { ui.serviceError(document.getElementById('divContainer'), err); }
+    } catch (err) { overlay.remove(); ui.serviceError(document.getElementById('divContainer'), err); }
 }
 function putJSON(url, data, cb) {
     let xhr = new XMLHttpRequest();
@@ -455,6 +456,7 @@ function putJSONSync(url, data, cb) {
         xhr.setRequestHeader('Accept', 'application/json');
         xhr.setRequestHeader('apikey', security.apiKey);
         xhr.onload = () => {
+            overlay.remove();
             let status = xhr.status;
             if (status !== 200) {
                 let err = xhr.response || {};
@@ -468,9 +470,9 @@ function putJSONSync(url, data, cb) {
             else {
                 cb(null, xhr.response);
             }
-            overlay.remove();
         };
         xhr.onerror = (evt) => {
+            overlay.remove();
             console.log(xhr);
             let err = {
                 htmlError: xhr.status || 500,
@@ -478,10 +480,9 @@ function putJSONSync(url, data, cb) {
             };
             if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
             cb(err, null);
-            overlay.remove();
         };
         xhr.send(JSON.stringify(data));
-    } catch (err) { ui.serviceError(document.getElementById('divContainer'), err); }
+    } catch (err) { overlay.remove(); ui.serviceError(document.getElementById('divContainer'), err); }
 }
 var socket;
 var tConnect = null;
@@ -2913,7 +2914,8 @@ class Somfy {
                 console.log(shade);
                 overlay.remove();
                 lnk.remove();
-                this.setLinkedRemotesList(shade);
+                if (err) ui.serviceError(err);
+                else this.setLinkedRemotesList(shade);
             });
         }
         else {
@@ -3347,8 +3349,11 @@ class Somfy {
             else {
                 obj.shadeId = shadeId;
                 putJSONSync('/saveShade', obj, (err, shade) => {
-                    if (err) ui.serviceError(err);
-                    else this.updateShadeList();
+                    if (err) {
+                        ui.serviceError(err);
+                        return;
+                    }
+                    this.updateShadeList();
                     console.log(shade);
                     let ico = document.getElementById('icoShade');
                     let tilt = ico.parentElement.querySelector('i.icss-window-tilt');
@@ -4023,6 +4028,7 @@ class Somfy {
             let prompt = ui.promptMessage('Confirm Motor Response', () => {
                 putJSONSync('/linkToGroup', { groupId: groupId, shadeId: obj.shadeId }, (err, group) => {
                     console.log(group);
+                    if (err) return ui.serviceError(err);
                     somfy.setLinkedShadesList(group);
                     this.updateGroupList();
                 });
@@ -4117,6 +4123,7 @@ class Somfy {
                     let prompt = ui.promptMessage('Confirm Motor Response', () => {
                         putJSONSync('/unlinkFromGroup', { groupId: groupId, shadeId: shadeId }, (err, group) => {
                             console.log(group);
+                            if (err) return ui.serviceError(err);
                             somfy.setLinkedShadesList(group);
                             this.updateGroupList();
                         });
@@ -4172,7 +4179,8 @@ class Somfy {
 
                 console.log(shade);
                 prompt.remove();
-                this.setLinkedRemotesList(shade);
+                if (err) ui.serviceError(err);
+                else this.setLinkedRemotesList(shade);
             });
 
         });
