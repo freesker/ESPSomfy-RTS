@@ -593,6 +593,7 @@ bool SomfyShadeController::commit() {
   }
   this->isDirty = false;
   this->lastCommit = millis();
+  this->commitRetry = 1000;
   return true;
 }
 bool SomfyShadeController::writeBackup() {
@@ -4044,9 +4045,11 @@ void SomfyShadeController::loop() {
       this->shades[i].setGPIOs();
     }
   }
-  // Only commit the file once per second.
-  if(this->isDirty && millis() - this->lastCommit > 1000) {
-    this->commit();
+  // Only commit the file once per second. Un échec (configuration non chargée, système de fichiers
+  // plein) n'est pas retenté à chaque tour : le délai double jusqu'à une minute.
+  if(this->isDirty && millis() - this->lastCommit > this->commitRetry) {
+    this->lastCommit = millis();
+    if(!this->commit()) this->commitRetry = min(this->commitRetry * 2, (uint32_t)60000);
   }
 }
 SomfyLinkedRemote::SomfyLinkedRemote() {}

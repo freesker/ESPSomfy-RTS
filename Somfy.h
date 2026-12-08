@@ -525,6 +525,7 @@ class Transceiver {
 class SomfyShadeController {
   protected:
     uint32_t lastCommit = 0;
+    uint32_t commitRetry = 1000; // Délai avant la prochaine tentative de loop(), doublé à chaque échec (max 1 min).
   public:
     bool isDirty = false;
     bool configLoaded = false; // Faux tant qu'aucune configuration valide n'a été chargée : commit() refuse alors d'écraser le fichier.
