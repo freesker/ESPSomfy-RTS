@@ -481,8 +481,12 @@ async function initSockets() {
                             somfy.procRoomAdded(msg);
                             break;
                         case 'shadeRemoved':
-                            break;
                         case 'shadeAdded':
+                            somfy.refreshList('shades');
+                            break;
+                        case 'groupRemoved':
+                        case 'groupAdded':
+                            somfy.refreshList('groups');
                             break;
                         case 'ethernet':
                             wifi.procEthernet(msg);
@@ -1893,6 +1897,7 @@ var wifi = new Wifi();
 class Somfy {
     initialized = false;
     frames = [];
+    tRefresh = {};
     shadeTypes = [
         { type: 0, name: 'Roller Shade', ico: 'icss-window-shade', lift: true, sun: true, fcmd: true, fpos: true },
         { type: 1, name: 'Blind', ico: 'icss-window-blind', lift: true, tilt: true, sun: true, fcmd: true, fpos: true },
@@ -3373,6 +3378,18 @@ class Somfy {
                 this.setGroupsList(groups);
             }
         });
+    }
+    // Volet ou groupe ajouté/supprimé (éventuellement par un autre client) : relit la liste en arrière-plan,
+    // une seule fois par rafale d'événements.
+    refreshList(kind) {
+        clearTimeout(this.tRefresh[kind]);
+        this.tRefresh[kind] = setTimeout(() => {
+            getJSON(`/${kind}`, (err, list) => {
+                if (err) console.log(err);
+                else if (kind === 'shades') this.setShadesList(list);
+                else this.setGroupsList(list);
+            });
+        }, 500);
     }
     updateRepeatList() {
         getJSONSync('/repeaters', (err, repeaters) => {
