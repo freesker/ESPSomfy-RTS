@@ -1197,14 +1197,16 @@ void Web::begin() {
     if(!webServer.isAuthenticated(server, true)) return;
     // If we are currently downloading the filesystem we cannot cancel.
     if(!git.lockFS) {
-      git.status = GIT_UPDATE_CANCELLING;
+      // Hors mise à jour en attente ou en cours, il n'y a rien à annuler : l'état reste inchangé.
+      const bool active = git.status == GIT_AWAITING_UPDATE || git.status == GIT_UPDATING;
+      if(active) git.status = GIT_UPDATE_CANCELLING;
       JsonResponse resp;
       resp.beginResponse(&server, g_content, sizeof(g_content));
       resp.beginObject();
       git.toJSON(resp);
       resp.endObject();
       resp.endResponse();
-      git.cancelled = true;
+      if(active) git.cancelled = true;
     }
     else {
       sendError(server, 409, "Cannot cancel during filesystem update.");

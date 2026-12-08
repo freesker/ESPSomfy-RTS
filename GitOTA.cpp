@@ -407,6 +407,9 @@ void GitUpdater::loop() {
       this->status = GIT_UPDATE_CANCELLED;
       this->cancelled = true;
       this->emitUpdateCheck();
+      // L'annulation est signalée, l'updater revient au repos : sinon les vérifications quotidiennes,
+      // /downloadFirmware et /recoverFilesystem restaient refusés jusqu'au redémarrage.
+      this->status = GIT_STATUS_READY;
     }
   }
 }
