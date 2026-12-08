@@ -585,8 +585,11 @@ bool ShadeConfigFile::restoreFile(SomfyShadeController *s, const char *filename,
   if(opts.shades) s->commit();
   if(opts.transceiver)
   {
-    this->readTransRecord(s->transceiver.config);
-    s->transceiver.save();
+    // Réglages radio enregistrés en NVS seulement : le redémarrage qui suit la restauration les
+    // applique, la radio en service n'est pas reconfigurée dans le handler HTTP.
+    transceiver_config_t cfg = s->transceiver.config;
+    this->readTransRecord(cfg);
+    cfg.save();
   }
   if(opts.settings || opts.network) settings.save();
   if(opts.settings) settings.NTP.save();
@@ -665,22 +668,33 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
   }
   return true;
 }
+// Valeurs du fichier contrôlées comme celles reçues en JSON : une broche absente de la puce (sauvegarde
+// d'un autre SoC, fichier modifié) ou un réglage hors des plages du CC1101 garde la valeur courante.
+static uint8_t restorePin(uint8_t pin, uint8_t current, bool output) {
+  if(pin < 64 && (output ? GPIO_IS_VALID_OUTPUT_GPIO(pin) : GPIO_IS_VALID_GPIO(pin))) return pin;
+  LOG_EF("Invalid GPIO %u in backup, keeping %u\n", pin, current);
+  return current;
+}
+static float restoreRange(float val, float current, float lo, float hi) {
+  return (val >= lo && val <= hi) ? val : current;
+}
 bool ShadeConfigFile::readTransRecord(transceiver_config_t &cfg) {
   if(this->header.transRecordSize > 0) {
     uint32_t startPos = this->file.position();
     LOG_DLN("Reading Transceiver settings from file...");
     cfg.enabled = this->readBool(false);
     cfg.proto = static_cast<radio_proto>(this->readUInt8(0));
-    cfg.type = this->readUInt8(56);
-    cfg.SCKPin = this->readUInt8(cfg.SCKPin);
-    cfg.CSNPin = this->readUInt8(cfg.CSNPin);
-    cfg.MOSIPin = this->readUInt8(cfg.MOSIPin);
-    cfg.MISOPin = this->readUInt8(cfg.MISOPin);
-    cfg.TXPin = this->readUInt8(cfg.TXPin);
-    cfg.RXPin = this->readUInt8(cfg.RXPin);
-    cfg.frequency = this->readFloat(cfg.frequency);
-    cfg.rxBandwidth = this->readFloat(cfg.rxBandwidth);
-    cfg.deviation = this->readFloat(cfg.deviation);
+    const uint8_t type = this->readUInt8(56);
+    if(type == 56 || type == 80) cfg.type = type;
+    cfg.SCKPin = restorePin(this->readUInt8(cfg.SCKPin), cfg.SCKPin, true);
+    cfg.CSNPin = restorePin(this->readUInt8(cfg.CSNPin), cfg.CSNPin, true);
+    cfg.MOSIPin = restorePin(this->readUInt8(cfg.MOSIPin), cfg.MOSIPin, true);
+    cfg.MISOPin = restorePin(this->readUInt8(cfg.MISOPin), cfg.MISOPin, false);
+    cfg.TXPin = restorePin(this->readUInt8(cfg.TXPin), cfg.TXPin, true);
+    cfg.RXPin = restorePin(this->readUInt8(cfg.RXPin), cfg.RXPin, false);
+    cfg.frequency = restoreRange(this->readFloat(cfg.frequency), cfg.frequency, 300.0f, 928.0f);
+    cfg.rxBandwidth = restoreRange(this->readFloat(cfg.rxBandwidth), cfg.rxBandwidth, 58.03f, 812.5f);
+    cfg.deviation = restoreRange(this->readFloat(cfg.deviation), cfg.deviation, 1.58f, 380.85f);
     cfg.txPower = this->readInt8(cfg.txPower);  
     if(this->file.position() != startPos + this->header.transRecordSize) {
       LOG_DLN("Reading to end of transceiver record");
