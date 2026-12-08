@@ -106,17 +106,24 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
   LOG_I(entityId);
   LOG_I(" value:");
   LOG_ILN(value);
+  // Toutes les commandes attendent un nombre : atoi() lisait « None », « unavailable », une chaîne vide
+  // ou une valeur tronquée comme 0, ce qui ouvrait le volet (target) ou envoyait My (direction).
+  char *end = value;
+  const int val = length < sizeof(value) ? (int)strtol(value, &end, 10) : 0;
+  if(end == value || (*end != '\0' && *end != '.' && !isspace((unsigned char)*end))) {
+    LOG_ELN("MQTT payload is not a number, ignored");
+    return;
+  }
   if(strncmp(entityType, "shades", sizeof(entityType)) == 0) {
     SomfyShade* shade = somfy.getShadeById(atoi(entityId));
     if (shade) {
-      int val = atoi(value);
       if(strncmp(command, "target", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->moveToTarget(shade->transformPosition(atoi(value)));
+          shade->moveToTarget(shade->transformPosition(val));
       }
       if(strncmp(command, "tiltTarget", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->moveToTiltTarget(atoi(value));
+          shade->moveToTiltTarget(val);
       }
       else if(strncmp(command, "direction", sizeof(command)) == 0) {
         if(val < 0)
@@ -161,7 +168,6 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
   else if(strncmp(entityType, "groups", sizeof(entityType)) == 0) {
     SomfyGroup* group = somfy.getGroupById(atoi(entityId));
     if (group) {
-      int val = atoi(value);
       if(strncmp(command, "direction", sizeof(command)) == 0) {
         if(val < 0)
           group->sendCommand(somfy_commands::Up);
