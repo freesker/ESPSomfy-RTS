@@ -280,6 +280,15 @@ void Network::setConnected(conn_types_t connType) {
     this->strength = WiFi.RSSI();
     this->channel = WiFi.channel();
     this->connectAttempts++;
+    // À chaque connexion, comme pour l'Ethernet : le bail DHCP a pu changer d'adresse (topic MQTT
+    // ipAddress, interface).
+    if(settings.IP.dhcp) {
+      settings.IP.ip = WiFi.localIP();
+      settings.IP.subnet = WiFi.subnetMask();
+      settings.IP.gateway = WiFi.gatewayIP();
+      settings.IP.dns1 = WiFi.dnsIP(0);
+      settings.IP.dns2 = WiFi.dnsIP(1);
+    }
   }
   else if(this->connType == conn_types_t::ethernet) {
     if(this->softAPOpened) {
@@ -303,13 +312,6 @@ void Network::setConnected(conn_types_t connType) {
       LOG_E(" (");
       LOG_E(this->strength);
       LOG_ELN("dbm)");
-      if(settings.IP.dhcp) {
-        settings.IP.ip = WiFi.localIP();
-        settings.IP.subnet = WiFi.subnetMask();
-        settings.IP.gateway = WiFi.gatewayIP();
-        settings.IP.dns1 = WiFi.dnsIP(0);
-        settings.IP.dns2 = WiFi.dnsIP(1);
-      }
     }
     else {
       LOG_E("Successfully Connected to Ethernet!!! ");
