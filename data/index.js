@@ -679,6 +679,8 @@ function esc(val) {
     if (val === null || typeof val === 'undefined') return '';
     return String(val).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// Longueur en octets UTF-8 : les tampons du firmware (name[21]...) comptent des octets, pas des caractères.
+function utf8Len(val) { return new Blob([val]).size; }
 class UIBinder {
     setValue(el, val) {
         if (el instanceof HTMLInputElement) {
@@ -1517,8 +1519,8 @@ class General {
             ui.errorMessage('Invalid Host Name').querySelector('.sub-message').innerHTML = 'The host name must only include numbers, letters, or dash.';
             valid = false;
         }
-        if (valid && obj.hostname.length > 32) {
-            ui.errorMessage('Invalid Host Name').querySelector('.sub-message').innerHTML = 'The maximum Host Name length is 32 characters.';
+        if (valid && obj.hostname.length > 31) {
+            ui.errorMessage('Invalid Host Name').querySelector('.sub-message').innerHTML = 'The maximum Host Name length is 31 characters.';
             valid = false;
         }
         if (valid && typeof obj.ntpServer === 'string' && obj.ntpServer.length > 64) {
@@ -3249,8 +3251,8 @@ class Somfy {
         let roomId = parseInt(document.getElementById('spanRoomId').innerText, 10);
         let obj = ui.fromElement(document.getElementById('somfyRoom'));
         let valid = true;
-        if (valid && (typeof obj.name !== 'string' || obj.name === '' || obj.name.length > 20)) {
-            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the room between 1 and 20 characters.');
+        if (valid && (typeof obj.name !== 'string' || obj.name === '' || utf8Len(obj.name) > 20)) {
+            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the room between 1 and 20 characters (accented letters and symbols count as 2 to 4).');
             valid = false;
         }
         if (valid) {
@@ -3288,8 +3290,8 @@ class Somfy {
             ui.errorMessage(document.getElementById('divSomfySettings'), 'The remote address must be a number between 1 and 16777215.  This number must be unique for all shades.');
             valid = false;
         }
-        if (valid && (typeof obj.name !== 'string' || obj.name === '' || obj.name.length > 20)) {
-            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the shade between 1 and 20 characters.');
+        if (valid && (typeof obj.name !== 'string' || obj.name === '' || utf8Len(obj.name) > 20)) {
+            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the shade between 1 and 20 characters (accented letters and symbols count as 2 to 4).');
             valid = false;
         }
         if (valid && (isNaN(obj.upTime) || obj.upTime < 1 || obj.upTime > 4294967295)) {
@@ -3377,8 +3379,8 @@ class Somfy {
             ui.errorMessage('The remote address must be a number between 1 and 16777215.  This number must be unique for all shades.');
             valid = false;
         }
-        if (valid && (typeof obj.name !== 'string' || obj.name === '' || obj.name.length > 20)) {
-            ui.errorMessage('You must provide a name for the shade between 1 and 20 characters.');
+        if (valid && (typeof obj.name !== 'string' || obj.name === '' || utf8Len(obj.name) > 20)) {
+            ui.errorMessage('You must provide a name for the group between 1 and 20 characters (accented letters and symbols count as 2 to 4).');
             valid = false;
         }
         if (valid) {
