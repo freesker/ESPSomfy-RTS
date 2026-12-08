@@ -29,7 +29,13 @@ var errors = [
     { code: -40, desc: "Git Download: Http Error." },
     { code: -41, desc: "Git Download: Buffer Allocation Error." },
     { code: -42, desc: "Git Download: Download Connection Error." },
-    { code: -43, desc: 'Git Download: Timeout Error.' }
+    { code: -43, desc: 'Git Download: Timeout Error.' },
+    { code: -44, desc: "Git Download: Update cancelled." },
+    { code: -45, desc: "Git Download: Redirected to an unauthorized host." },
+    { code: -46, desc: "Git Download: Too many redirects." },
+    { code: -47, desc: "Git Download: Unauthorized host." },
+    { code: -48, desc: "Git Download: Unreadable GitHub response." },
+    { code: -49, desc: "Git Download: Invalid SHA-256 digest or digest could not be verified." }
 ]
 document.oncontextmenu = (event) => {
     if (event.target && event.target.tagName.toLowerCase() === 'input' && (event.target.type.toLowerCase() === 'text' || event.target.type.toLowerCase() === 'password'))
