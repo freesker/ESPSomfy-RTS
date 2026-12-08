@@ -82,6 +82,14 @@ static void sendError(WebServer &server, int code, const char *desc) {
   snprintf(g_content, sizeof(g_content), "{\"status\":\"ERROR\",\"desc\":\"%s\"}", desc);
   server.send(code, _encoding_json, g_content);
 }
+// Argument entier de la requête, ou bad s'il n'est pas un nombre compris entre lo et hi : un atoi rangé
+// directement dans un uint8_t repliait 257 sur 1 et agissait sur un autre volet.
+static int argInt(WebServer &server, const char *name, int lo, int hi, int bad) {
+  String s = server.arg(name);
+  char *end;
+  long v = strtol(s.c_str(), &end, 10);
+  return (end == s.c_str() || v < lo || v > hi) ? bad : (int)v;
+}
 void Web::handleDeserializationError(WebServer &server, DeserializationError &err) {
     switch (err.code()) {
     case DeserializationError::NoMemory:
@@ -459,11 +467,11 @@ void Web::handleShadeCommand(WebServer& server) {
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
     if (server.hasArg("shadeId")) {
-      shadeId = atoi(server.arg("shadeId").c_str());
+      shadeId = argInt(server, "shadeId", 0, 255, 255);
       if (server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-      else if (server.hasArg("target")) target = atoi(server.arg("target").c_str());
-      if (server.hasArg("repeat")) repeat = atoi(server.arg("repeat").c_str());
-      if(server.hasArg("stepSize")) stepSize = atoi(server.arg("stepSize").c_str());
+      else if (server.hasArg("target")) target = argInt(server, "target", 0, 100, 101);
+      if (server.hasArg("repeat")) repeat = argInt(server, "repeat", 0, 127, -1);
+      if(server.hasArg("stepSize")) stepSize = argInt(server, "stepSize", 0, 255, 0);
     }
     else if (server.hasArg("plain")) {
       LOG_DLN("Sending Shade Command");
@@ -522,11 +530,11 @@ void Web::handleRepeatCommand(WebServer& server) {
   int8_t repeat = -1;
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
-    if(server.hasArg("shadeId")) shadeId = atoi(server.arg("shadeId").c_str());
-    else if(server.hasArg("groupId")) groupId = atoi(server.arg("groupId").c_str());
+    if(server.hasArg("shadeId")) shadeId = argInt(server, "shadeId", 0, 255, 255);
+    else if(server.hasArg("groupId")) groupId = argInt(server, "groupId", 0, 255, 255);
     if(server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-    if(server.hasArg("repeat")) repeat = atoi(server.arg("repeat").c_str());
-    if(server.hasArg("stepSize")) stepSize = atoi(server.arg("stepSize").c_str());
+    if(server.hasArg("repeat")) repeat = argInt(server, "repeat", 0, 127, -1);
+    if(server.hasArg("stepSize")) stepSize = argInt(server, "stepSize", 0, 255, 0);
     if(shadeId == 255 && groupId == 255 && server.hasArg("plain")) {
       DynamicJsonDocument doc(512);
       DeserializationError err = deserializeJson(doc, server.arg("plain"));
@@ -606,10 +614,10 @@ void Web::handleGroupCommand(WebServer &server) {
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
     if (server.hasArg("groupId")) {
-      groupId = atoi(server.arg("groupId").c_str());
+      groupId = argInt(server, "groupId", 0, 255, 255);
       if (server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-      if(server.hasArg("repeat")) repeat = atoi(server.arg("repeat").c_str());
-      if(server.hasArg("stepSize")) stepSize = atoi(server.arg("stepSize").c_str());
+      if(server.hasArg("repeat")) repeat = argInt(server, "repeat", 0, 127, -1);
+      if(server.hasArg("stepSize")) stepSize = argInt(server, "stepSize", 0, 255, 0);
     }
     else if (server.hasArg("plain")) {
       LOG_DLN("Sending Group Command");
@@ -663,9 +671,9 @@ void Web::handleTiltCommand(WebServer &server) {
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
     if (server.hasArg("shadeId")) {
-      shadeId = atoi(server.arg("shadeId").c_str());
+      shadeId = argInt(server, "shadeId", 0, 255, 255);
       if (server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-      else if(server.hasArg("target")) target = atoi(server.arg("target").c_str());
+      else if(server.hasArg("target")) target = argInt(server, "target", 0, 100, 101);
     }
     else if (server.hasArg("plain")) {
       LOG_DLN("Sending Shade Tilt Command");
@@ -718,7 +726,7 @@ void Web::handleRoom(WebServer &server) {
   HTTPMethod method = server.method();
   if (method == HTTP_GET) {
     if (server.hasArg("roomId")) {
-      int roomId = atoi(server.arg("roomId").c_str());
+      int roomId = argInt(server, "roomId", 0, 255, 255);
       SomfyRoom* room = somfy.getRoomById(roomId);
       if (room) {
         JsonResponse resp;
@@ -779,7 +787,7 @@ void Web::handleShade(WebServer &server) {
   HTTPMethod method = server.method();
   if (method == HTTP_GET) {
     if (server.hasArg("shadeId")) {
-      int shadeId = atoi(server.arg("shadeId").c_str());
+      int shadeId = argInt(server, "shadeId", 0, 255, 255);
       SomfyShade* shade = somfy.getShadeById(shadeId);
       if (shade) {
         JsonResponse resp;
@@ -840,7 +848,7 @@ void Web::handleGroup(WebServer &server) {
   HTTPMethod method = server.method();
   if (method == HTTP_GET) {
     if (server.hasArg("groupId")) {
-      int groupId = atoi(server.arg("groupId").c_str());
+      int groupId = argInt(server, "groupId", 0, 255, 255);
       SomfyGroup* group = somfy.getGroupById(groupId);
       if (group) {
         JsonResponse resp;
@@ -975,9 +983,9 @@ void Web::handleBackup(WebServer &server, bool attach) {
 }
 void Web::handleSetPositions(WebServer &server) {
   if(!this->isAuthenticated(server, false)) return;
-  uint8_t shadeId = (server.hasArg("shadeId")) ? atoi(server.arg("shadeId").c_str()) : 255;
-  int pos = (server.hasArg("position")) ? atoi(server.arg("position").c_str()) : -1;
-  int tiltPos = (server.hasArg("tiltPosition")) ? atoi(server.arg("tiltPosition").c_str()) : -1;
+  uint8_t shadeId = (server.hasArg("shadeId")) ? argInt(server, "shadeId", 0, 255, 255) : 255;
+  int pos = (server.hasArg("position")) ? argInt(server, "position", 0, 100, 101) : -1;
+  int tiltPos = (server.hasArg("tiltPosition")) ? argInt(server, "tiltPosition", 0, 100, 101) : -1;
   if(server.hasArg("plain")) {
     DynamicJsonDocument doc(512);
     DeserializationError err = deserializeJson(doc, server.arg("plain"));
@@ -1019,11 +1027,11 @@ void Web::handleSetPositions(WebServer &server) {
 }
 void Web::handleSetSensor(WebServer &server) {
   if(!this->isAuthenticated(server, false)) return;
-  uint8_t shadeId = (server.hasArg("shadeId")) ? atoi(server.arg("shadeId").c_str()) : 255;
-  uint8_t groupId = (server.hasArg("groupId")) ? atoi(server.arg("groupId").c_str()) : 255;
+  uint8_t shadeId = (server.hasArg("shadeId")) ? argInt(server, "shadeId", 0, 255, 255) : 255;
+  uint8_t groupId = (server.hasArg("groupId")) ? argInt(server, "groupId", 0, 255, 255) : 255;
   int8_t sunny = (server.hasArg("sunny")) ? toBoolean(server.arg("sunny").c_str(), false) ? 1 : 0 : -1;
   int8_t windy = (server.hasArg("windy")) ? atoi(server.arg("windy").c_str()) : -1;
-  int8_t repeat = (server.hasArg("repeat")) ? atoi(server.arg("repeat").c_str()) : -1;
+  int8_t repeat = (server.hasArg("repeat")) ? argInt(server, "repeat", 0, 127, -1) : -1;
   if(server.hasArg("plain")) {
     DynamicJsonDocument doc(512);
     DeserializationError err = deserializeJson(doc, server.arg("plain"));
@@ -1514,7 +1522,7 @@ void Web::begin() {
     HTTPMethod method = server.method();
     if (method == HTTP_GET || method == HTTP_POST) {
       if (server.hasArg("groupId")) {
-        int groupId = atoi(server.arg("groupId").c_str());
+        int groupId = argInt(server, "groupId", 0, 255, 255);
         SomfyGroup* group = somfy.getGroupById(groupId);
         if (group) {
           JsonResponse resp;
@@ -1672,9 +1680,9 @@ void Web::begin() {
     int8_t tilt = -1;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("shadeId")) {
-        shadeId = atoi(server.arg("shadeId").c_str());
-        if(server.hasArg("pos")) pos = atoi(server.arg("pos").c_str());
-        if(server.hasArg("tilt")) tilt = atoi(server.arg("tilt").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
+        if(server.hasArg("pos")) pos = argInt(server, "pos", 0, 100, -1);
+        if(server.hasArg("tilt")) tilt = argInt(server, "tilt", 0, 100, -1);
       }
       else if (server.hasArg("plain")) {
         DynamicJsonDocument doc(256);
@@ -1734,8 +1742,10 @@ void Web::begin() {
         }
       }
       else if (server.hasArg("shadeId")) {
-        shadeId = atoi(server.arg("shadeId").c_str());
-        rollingCode = atoi(server.arg("rollingCode").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
+        int rc = argInt(server, "rollingCode", 0, 0xFFFF, -1);
+        if(rc < 0) { sendError(server, 400, "rollingCode must be between 0 and 65535"); return; }
+        rollingCode = rc;
       }
       SomfyShade* shade = nullptr;
       if (shadeId != 255) shade = somfy.getShadeById(shadeId);
@@ -1771,7 +1781,7 @@ void Web::begin() {
       }
     }
     else if (server.hasArg("shadeId"))
-      shadeId = atoi(server.arg("shadeId").c_str());
+      shadeId = argInt(server, "shadeId", 0, 255, 255);
     if(server.hasArg("paired"))
       paired = toBoolean(server.arg("paired").c_str(), false);
     SomfyShade* shade = nullptr;
@@ -1809,7 +1819,7 @@ void Web::begin() {
         }
       }
       else if (server.hasArg("shadeId"))
-        shadeId = atoi(server.arg("shadeId").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
       SomfyShade* shade = nullptr;
       if (shadeId != 255) shade = somfy.getShadeById(shadeId);
       if (!shade) {
@@ -2090,7 +2100,7 @@ void Web::begin() {
     uint8_t roomId = 0;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("roomId")) {
-        roomId = atoi(server.arg("roomId").c_str());
+        roomId = argInt(server, "roomId", 0, 255, 255);
       }
       else if (server.hasArg("plain")) {
         LOG_DLN("Deleting a Room");
@@ -2121,7 +2131,7 @@ void Web::begin() {
     uint8_t shadeId = 255;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("shadeId")) {
-        shadeId = atoi(server.arg("shadeId").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
       }
       else if (server.hasArg("plain")) {
         LOG_DLN("Deleting a shade");
@@ -2155,7 +2165,7 @@ void Web::begin() {
     uint8_t groupId = 255;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("groupId")) {
-        groupId = atoi(server.arg("groupId").c_str());
+        groupId = argInt(server, "groupId", 0, 255, 255);
       }
       else if (server.hasArg("plain")) {
         LOG_DLN("Deleting a group");
