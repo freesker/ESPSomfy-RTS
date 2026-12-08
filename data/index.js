@@ -2174,8 +2174,8 @@ class Somfy {
         let r = _rooms.find(x => x.roomId === room.roomId);
         if (typeof r === 'undefined' || !r) {
             _rooms.push(room);
-            _rooms.sort((a, b) => { return a.sortOrder - b.sortOrder });
-            this.setRoomsList(_rooms);
+            // setRoomsList rajoute elle-même la pièce « Home » (id 0).
+            this.setRoomsList(_rooms.filter(x => x.roomId !== 0));
         }
     }
     procRoomRemoved(room) {
@@ -2183,8 +2183,7 @@ class Somfy {
         let r = _rooms.find(x => x.roomId === room.roomId);
         if (typeof r !== 'undefined' && r.roomId === room.roomId) {
             _rooms = _rooms.filter(x => x.roomId === room.roomId);
-            _rooms.sort((a, b) => { return a.sortOrder - b.sortOrder });
-            this.setRoomsList(_rooms);
+            this.setRoomsList(_rooms.filter(x => x.roomId !== 0));
             let rs = document.getElementById('divRoomSelector');
             let ss = document.getElementById('divShadeControls');
             let gs = document.getElementById('divGroupControls');
