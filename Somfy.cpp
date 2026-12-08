@@ -625,8 +625,12 @@ void SomfyShadeController::pruneGroupLinks() {
   }
 }
 // Vérifie qu'aucune broche demandée pour la radio n'est déjà utilisée par l'Ethernet ou un volet GPIO.
-const char *SomfyShadeController::radioPinConflict(JsonObject &obj) {
+const char *SomfyShadeController::radioPinConflict(JsonObject &root) {
   static const char *const keys[] = {"SCKPin", "TXPin", "RXPin", "MOSIPin", "MISOPin", "CSNPin"};
+  // Même structure que Transceiver::fromJSON : les broches sont sous "config".
+  JsonObject obj = root["config"];
+  // Radio désactivée : ses broches ne pilotent rien (cf. Transceiver::usesPin).
+  if(!(obj["enabled"] | this->transceiver.config.enabled)) return nullptr;
   bool eth = settings.connType == conn_types_t::ethernet || settings.connType == conn_types_t::ethernetpref;
   for(const char *key : keys) {
     if(!obj.containsKey(key)) continue;
