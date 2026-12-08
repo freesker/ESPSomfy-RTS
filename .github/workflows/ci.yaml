@@ -34,14 +34,29 @@ jobs:
           test "$APP" = "$FW" || { echo "FW_VERSION (ConfigSettings.h) ne correspond pas à data/appversion"; exit 1; }
           test "$APP" = "$JS" || { echo "appVersion (index.js) ne correspond pas à data/appversion"; exit 1; }
 
-      - name: Analyse statique (cppcheck)
+      - name: Installer cppcheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+
+      - name: Analyse statique (cppcheck, erreurs)
+        # Bloquant : seules les erreurs (déréférencement nul, dépassement de tampon...) font échouer le job.
+        # --language=c++ : sans lui les .h sont lus comme du C et chaque « class » lève une erreur de syntaxe.
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
-          cppcheck --enable=warning,performance,portability --inline-suppr --std=c++17 \
-            --suppress=missingInclude --suppress=missingIncludeSystem --suppress=unusedFunction \
+          cppcheck --inline-suppr --std=c++17 --language=c++ \
+            --suppress=missingInclude --suppress=missingIncludeSystem \
             --error-exitcode=1 -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 \
-            --quiet *.cpp *.h SomfyController.ino
-        continue-on-error: true
+            --quiet ./*.cpp ./*.h ./SomfyController.ino
+
+      - name: Analyse statique (cppcheck, avertissements)
+        # Non bloquant (faux positifs fréquents), mais recopié dans le résumé du job pour rester visible.
+        # duplInheritedMember est écarté : les réglages masquent volontairement les méthodes de BaseSettings.
+        run: |
+          cppcheck --enable=warning,performance,portability --inline-suppr --std=c++17 --language=c++ \
+            --suppress=missingInclude --suppress=missingIncludeSystem --suppress=unusedFunction \
+            --suppress=duplInheritedMember -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 \
+            --quiet --template='{file}:{line}: {severity} [{id}] {message}' \
+            ./*.cpp ./*.h ./SomfyController.ino 2> cppcheck.txt
+          cat cppcheck.txt
+          { echo "### cppcheck : $(grep -c . cppcheck.txt) avertissement(s)"; echo '```'; cat cppcheck.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   host-tests:
     name: Tests hôte (persistance)
