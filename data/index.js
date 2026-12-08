@@ -4648,9 +4648,9 @@ class Firmware {
         console.log(tagName);
         let r = await this.getReleaseInfo(tagName);
         console.log(r);
-        if (r.resp.ok) {
+        if (r.resp && r.resp.ok) {
             // Convert this to html.
-            let ctx = { html: '', llvl: 0, lines: r.info.body.split('\r\n'), ndx: 0 };
+            let ctx = { html: '', llvl: 0, lines: (r.info.body || '').split(/\r?\n/), ndx: 0 };
             ctx.toHead = function (txt) {
                 let num = txt.indexOf(' ');
                 return `<h${esc(num)}>${esc(txt.substring(num).trim())}</h${esc(num)}>`;
@@ -4711,6 +4711,9 @@ class Firmware {
             while (ctx.next());
             console.log(ctx);
             ui.infoMessage(ctx.html);
+        }
+        else {
+            ui.errorMessage('Unable to retrieve the release notes').querySelector('.sub-message').innerHTML = r.resp ? `GitHub returned HTTP ${r.resp.status}.` : 'GitHub could not be reached from this browser.';
         }
     }
     updateFirmware() {
