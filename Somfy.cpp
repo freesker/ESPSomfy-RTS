@@ -1377,7 +1377,10 @@ void SomfyShade::publishDisco() {
   char topic[128] = "";
   DynamicJsonDocument doc(2048);
   JsonObject obj = doc.to<JsonObject>();
-  snprintf(topic, sizeof(topic), "%s/shades/%d", settings.MQTT.rootTopic, this->shadeId);
+  // Même préfixe que MQTTClass::publish() : pas de « / » initial quand rootTopic est vide.
+  const char *root = settings.MQTT.rootTopic;
+  const char *sep = root[0] ? "/" : "";
+  snprintf(topic, sizeof(topic), "%s%sshades/%d", root, sep, this->shadeId);
   obj["~"] = topic;
   JsonObject dobj = obj.createNestedObject("device");
   dobj["hw_version"] = settings.fwVersion.name;
@@ -1390,7 +1393,7 @@ void SomfyShade::publishDisco() {
   //snprintf(topic, sizeof(topic), "ESPSomfy-RTS_%s", settings.serverId);
   dobj["via_device"] = topic;
   dobj["model"] = "ESPSomfy-RTS MQTT";
-  snprintf(topic, sizeof(topic), "%s/status", settings.MQTT.rootTopic);
+  snprintf(topic, sizeof(topic), "%s%sstatus", root, sep);
   obj["availability_topic"] = topic;
   obj["payload_available"] = "online";
   obj["payload_not_available"] = "offline";
