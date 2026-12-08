@@ -4541,7 +4541,7 @@ class Firmware {
 
         let obj = ui.fromElement(div);
         console.log(obj);
-        putJSONSync(`/downloadFirmware?ver=${obj.version}`, {}, (err, ver) => {
+        putJSONSync(`/downloadFirmware?ver=${encodeURIComponent(obj.version)}`, {}, (err, ver) => {
             if (err) ui.serviceError(err);
             else {
                 general.reloadApp = true;
@@ -4634,7 +4634,7 @@ class Firmware {
         let overlay = ui.waitMessage(document.getElementById('divContainer'));
         try {
             let ret = {};
-            ret.resp = await fetch(`https://api.github.com/repos/rstrouse/espsomfy-rts/releases/tags/${tag}`);
+            ret.resp = await fetch(`https://api.github.com/repos/rstrouse/espsomfy-rts/releases/tags/${encodeURIComponent(tag)}`);
             if (ret.resp.ok)
                 ret.info = await ret.resp.json();
             return ret;
