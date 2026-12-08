@@ -2317,7 +2317,7 @@ void Web::begin() {
     resp.beginObject();
     resp.beginObject("connected");
     resp.addElem("name", settings.WIFI.ssid);
-    resp.addElem("passphrase", settings.WIFI.passphrase);
+    resp.addElem("passphrase", strlen(settings.WIFI.passphrase) > 0 ? SECRET_MASK : ""); // Masquée comme ailleurs.
     resp.addElem("strength", (int32_t)WiFi.RSSI());
     resp.addElem("channel", (int32_t)WiFi.channel());
     resp.endObject();
