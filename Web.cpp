@@ -2591,7 +2591,7 @@ void Web::begin() {
         if (obj.containsKey("ssid")) ssid = obj["ssid"].as<String>();
         if (obj.containsKey("passphrase")) passphrase = obj["passphrase"].as<String>();
         if (passphrase.compareTo(SECRET_MASK) == 0) passphrase = settings.WIFI.passphrase;
-        bool reboot;
+        bool reboot = false;
         if (ssid.compareTo(settings.WIFI.ssid) != 0) reboot = true;
         if (passphrase.compareTo(settings.WIFI.passphrase) != 0) reboot = true;
         if (!settings.WIFI.ssidExists(ssid.c_str()) && ssid.length() > 0) {
