@@ -600,6 +600,7 @@ async function initSockets() {
         console.log({
             msg: 'Websocket connection error', err: err
         });
+        connecting = false; // Sinon initSockets() sortirait aussitôt à chaque nouvelle tentative.
         tConnect = setTimeout(async () => { await reopenSocket(); }, 5000);
     }
 }
