@@ -4251,7 +4251,7 @@ void Transceiver::sendFrame(byte *frame, uint8_t sync, uint8_t bitLength) {
   // Payload starting with the most significant bit.  The frame is always supplied in 80 bits
   // but if the protocol is calling for 56 bits it will only send 56 bits of the frame.
   uint8_t last_bit = 0;
-  if(bitLength > 80) bitLength = 80; // Le tampon de trame fait 10 octets.
+  if(bitLength != 80) bitLength = 56; // Le tampon de trame fait 10 octets : 56 ou 80 bits seulement.
   for (byte i = 0; i < bitLength; i++) {
     if (((frame[i / 8] >> (7 - (i % 8))) & 1) == 1) {
       gpio_set_level(pin, 0);
@@ -4649,7 +4649,7 @@ static float parseRange(JsonObject &obj, const char *key, float current, float l
 }
 void transceiver_config_t::fromJSON(JsonObject& obj) {
     //LOG_I("Deserialize Radio JSON ");
-    if(obj.containsKey("type")) this->type = obj["type"];
+    if(obj.containsKey("type")) this->type = obj["type"].as<uint8_t>() == 80 ? 80 : 56; // seules trames 56 ou 80 bits
     this->CSNPin = parsePin(obj, "CSNPin", this->CSNPin, true);
     this->MISOPin = parsePin(obj, "MISOPin", this->MISOPin, false);
     this->MOSIPin = parsePin(obj, "MOSIPin", this->MOSIPin, true);
@@ -4843,7 +4843,7 @@ void transceiver_config_t::load() {
         break;
     }
     pref.begin("CC1101");
-    this->type = pref.getUChar("type", 56);
+    this->type = pref.getUChar("type", 56) == 80 ? 80 : 56;
     this->TXPin = pref.getUChar("TXPin", this->TXPin);
     this->RXPin = pref.getUChar("RXPin", this->RXPin);
     this->SCKPin = pref.getUChar("SCKPin", this->SCKPin);

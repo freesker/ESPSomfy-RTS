@@ -731,6 +731,7 @@ bool ShadeConfigFile::readGroupRecord(SomfyGroup *group) {
   this->readString(group->name, sizeof(group->name));
   group->proto = static_cast<radio_proto>(this->readUInt8(0));
   group->bitLength = this->readUInt8(56);
+  if(group->bitLength != 56 && group->bitLength != 80) group->bitLength = 0; // 0 : longueur du transceiver
   if(this->header.version == 23) group->lastRollingCode = this->readUInt16(0);
   uint8_t lsd = 0;
   memset(group->linkedShades, 0x00, sizeof(group->linkedShades));
@@ -799,6 +800,7 @@ bool ShadeConfigFile::readShadeRecord(SomfyShade *shade) {
     shade->tiltType = static_cast<tilt_types>(this->readUInt8(0));
   if(this->header.version > 6) shade->proto = static_cast<radio_proto>(this->readUInt8(0));
   if(this->header.version > 1) shade->bitLength = this->readUInt8(56);
+  if(shade->bitLength != 56 && shade->bitLength != 80) shade->bitLength = 0; // 0 : longueur du transceiver
   shade->upTime = this->readUInt32(shade->upTime);
   shade->downTime = this->readUInt32(shade->downTime);
   shade->tiltTime = this->readUInt32(shade->tiltTime);
