@@ -30,7 +30,8 @@ extern Network net;
 #define MAX_BUFF_SIZE 4096
 // L'image LittleFS écrase toute la partition : le système de fichiers est démonté pendant l'écriture
 // (les caches de l'instance montée ne reflètent plus la flash) et le fichier de sauvegarde, absent de
-// l'image, est conservé en mémoire puis réécrit. shades.cfg est régénéré depuis l'état en mémoire.
+// l'image, est conservé en mémoire puis réécrit. shades.cfg est régénéré depuis l'état en mémoire,
+// y compris après un échec : la partition a pu être écrasée en partie.
 static String preservedBackup;
 static void unmountForFilesystemUpdate() {
   preservedBackup = "";
@@ -42,7 +43,9 @@ static void unmountForFilesystemUpdate() {
   LittleFS.end();
 }
 static void remountAfterFilesystemUpdate() {
-  if(!LittleFS.begin()) {
+  // Une image interrompue peut rendre la partition illisible : la reformater plutôt que de perdre
+  // shades.cfg et la sauvegarde au redémarrage (l'interface se restaure par /recoverFilesystem).
+  if(!LittleFS.begin() && !LittleFS.begin(true)) {
     LOG_ELN("Unable to mount the file system after the update");
     return;
   }
@@ -573,12 +576,10 @@ bool GitUpdater::beginUpdate(const char *version) {
     this->error = this->downloadFile();
     remountAfterFilesystemUpdate();
     this->lockFS = false;
-    if(this->error == 0) {
-      settings.fwVersion.parse(version);
-      delay(100);
-      LOG_ILN("Committing Configuration...");
-      somfy.commit();
-    }
+    if(this->error == 0) settings.fwVersion.parse(version);
+    delay(100);
+    LOG_ILN("Committing Configuration...");
+    somfy.commit();
     rebootDelay.reboot = true;
     rebootDelay.rebootTime = millis() + 500;
   }
@@ -598,11 +599,9 @@ bool GitUpdater::recoverFilesystem() {
   this->error = this->downloadFile();
   remountAfterFilesystemUpdate();
   this->lockFS = false;
-  if(this->error == 0) {
-    delay(100);
-    LOG_ILN("Committing Configuration...");
-    somfy.commit();
-  }
+  delay(100);
+  LOG_ILN("Committing Configuration...");
+  somfy.commit();
   this->status = GIT_UPDATE_COMPLETE;
   rebootDelay.reboot = true;
   rebootDelay.rebootTime = millis() + 500;
@@ -694,13 +693,11 @@ int16_t GitUpdater::downloadFile() {
   }
   if(result != 0) {
     Update.abort();
-    if(this->partition == U_SPIFFS) somfy.commit();
     LOG_EF("Error downloading %s: %d\n", this->currentFile, result);
     return result;
   }
   if(!Update.end(true)) {
     Update.printError(Serial);
-    if(this->partition == U_SPIFFS) somfy.commit();
     return -(Update.getError() + UPDATE_ERR_OFFSET);
   }
   LOG_IF("Update %s complete\n", this->currentFile);
