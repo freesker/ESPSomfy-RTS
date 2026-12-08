@@ -2851,8 +2851,12 @@ class Somfy {
         //console.log(frame);
         document.getElementById('spanRssi').innerHTML = frame.rssi;
         document.getElementById('spanFrameCount').innerHTML = parseInt(document.getElementById('spanFrameCount').innerHTML, 10) + 1;
-        let lnk = document.getElementById('divLinking');
-        if (lnk) {
+        // Seule une trame valide est liée, et une seule fois : une télécommande en émet une salve
+        // et la fenêtre n'est retirée qu'à la réponse du serveur.
+        let lnk = frame.valid ? document.getElementById('divLinking') || document.getElementById('divLinkRepeater') : null;
+        if (lnk && lnk.dataset.linking) lnk = null;
+        if (lnk) lnk.dataset.linking = 'true';
+        if (lnk && lnk.id === 'divLinking') {
             let obj = {
                 shadeId: parseInt(lnk.dataset.shadeid, 10),
                 remoteAddress: frame.address,
@@ -2867,15 +2871,12 @@ class Somfy {
                 else this.setLinkedRemotesList(shade);
             });
         }
-        else {
-            lnk = document.getElementById('divLinkRepeater');
-            if (lnk) {
-                putJSONSync(`/linkRepeater`, {address:frame.address}, (err, repeaters) => {
-                    lnk.remove();
-                    if (err) ui.serviceError(err);
-                    else this.setRepeaterList(repeaters);
-                });
-            }
+        else if (lnk) {
+            putJSONSync(`/linkRepeater`, {address:frame.address}, (err, repeaters) => {
+                lnk.remove();
+                if (err) ui.serviceError(err);
+                else this.setRepeaterList(repeaters);
+            });
         }
         let frames = document.getElementById('divFrames');
         let row = document.createElement('div');
