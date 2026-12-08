@@ -498,13 +498,8 @@ SomfyGroup *SomfyShadeController::findGroupByRemoteAddress(uint32_t address) {
 }
 void SomfyShadeController::updateGroupFlags() {
   for(uint8_t i = 0; i < SOMFY_MAX_GROUPS; i++) {
-    SomfyGroup *group = &this->groups[i];
-    if(group && group->getGroupId() != 255) {
-      uint8_t flags = group->flags;
-      group->updateFlags();
-      if(flags != group->flags)
-        group->emitState();
-    }
+    // updateFlags() émet déjà l'état du groupe quand ses flags changent.
+    if(this->groups[i].getGroupId() != 255) this->groups[i].updateFlags();
   }
 }
 bool SomfyShadeController::begin() {
