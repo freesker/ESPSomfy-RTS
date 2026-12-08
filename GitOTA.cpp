@@ -171,9 +171,13 @@ static void configureSecureSession(WiFiClientSecure &sclient, HTTPClient &https)
 static int sendGitRequest(WiFiClientSecure &sclient, HTTPClient &https, String url, const char *method) {
   for(uint8_t hop = 0; hop < 5; hop++) {
     if(!isAllowedHost(url)) return ERR_BAD_HOST;
-    esp_task_wdt_reset();
     if(!https.begin(sclient, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
+    // Résolution DNS, connexion (5 s), handshake TLS (5 s) et attente des en-têtes (5 s) se cumulent
+    // au-delà du watchdog de 7 s sur un lien dégradé : la tâche sort du watchdog le temps de l'appel,
+    // comme pour la connexion MQTT.
+    esp_task_wdt_delete(NULL);
     int code = https.sendRequest(method);
+    esp_task_wdt_add(NULL);
     esp_task_wdt_reset();
     if(code == HTTP_CODE_MOVED_PERMANENTLY || code == HTTP_CODE_FOUND || code == HTTP_CODE_SEE_OTHER ||
        code == HTTP_CODE_TEMPORARY_REDIRECT || code == HTTP_CODE_PERMANENT_REDIRECT) {
