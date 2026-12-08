@@ -2857,12 +2857,15 @@ void Web::begin() {
   });
   server.on("/recoverFilesystem", []() {
     if(!webServer.isAuthenticated(server, true)) return;
-    if(git.status == GIT_UPDATING)
+    if(git.status == GIT_UPDATING || git.status == GIT_AWAITING_RECOVERY)
       server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Filesystem is updating.  Please wait!!!\"}");
-    else if(git.status != GIT_STATUS_READY)
+    // GitUpdater::loop() ne tourne qu'avec une connexion établie et le point d'accès de secours fermé.
+    else if(git.status != GIT_STATUS_READY || !net.connected() || net.softAPOpened)
       server.send(200, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Cannot recover file system at this time.\"}");
     else {
-      git.recoverFilesystem();
+      // Le téléchargement (plusieurs dizaines de secondes) se fait dans GitUpdater::loop(), comme une mise
+      // à jour : exécuté ici, il rappelait handleClient() pendant le traitement de cette même requête.
+      git.status = GIT_AWAITING_RECOVERY;
       server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Recovering filesystem from github please wait!!!\"}");
     }
   });

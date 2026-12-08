@@ -402,6 +402,7 @@ void GitUpdater::loop() {
     this->status = GIT_STATUS_READY;
     this->emitUpdateCheck();
   }
+  else if(this->status == GIT_AWAITING_RECOVERY) this->recoverFilesystem();
   else if(this->status == GIT_UPDATE_CANCELLING) {
     LOG_ILN("Cancelling update process..........");
     if(!this->lockFS) {

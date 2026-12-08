@@ -14,6 +14,7 @@
 #define GIT_UPDATE_COMPLETE 4
 #define GIT_UPDATE_CANCELLING 5
 #define GIT_UPDATE_CANCELLED 6
+#define GIT_AWAITING_RECOVERY 7 // /recoverFilesystem accepté, exécuté par loop()
 
 class GitRelease {
   public:
