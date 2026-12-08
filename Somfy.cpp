@@ -3001,8 +3001,17 @@ bool SomfyShade::isToggle() {
   }
   return false;
 }
-// Le décalage de GPIO_IS_VALID_OUTPUT_GPIO n'est défini que pour une broche < 64 (255 = non utilisée).
-static bool validOutputPin(uint8_t pin) { return pin < 64 && GPIO_IS_VALID_OUTPUT_GPIO(pin); }
+// Broche présente sur la puce (en sortie si demandé) et non reliée à la flash, dont le pilotage fige le
+// firmware (mêmes exclusions que l'interface). Les macros GPIO_IS_VALID_* exigent une broche de 0 à 63.
+bool validGPIO(int pin, bool output) {
+#if CONFIG_IDF_TARGET_ESP32
+  if(pin >= 6 && pin <= 11) return false;
+#elif CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
+  if(pin >= 27 && pin <= 32) return false;
+#endif
+  return pin >= 0 && pin < 64 && (output ? GPIO_IS_VALID_OUTPUT_GPIO(pin) : GPIO_IS_VALID_GPIO(pin));
+}
+static bool validOutputPin(uint8_t pin) { return validGPIO(pin, true); } // 255 = non utilisée
 // Passe en sortie les seules broches utilisées par le volet et valides pour la puce : selon le type,
 // les mêmes que celles contrôlées par validateJSON().
 void SomfyShade::initGPIOs() {
@@ -4633,12 +4642,16 @@ bool Transceiver::end() {
 static uint8_t parsePin(JsonObject &obj, const char *key, uint8_t current, bool output) {
   if(!obj.containsKey(key)) return current;
   int pin = obj[key].as<int>();
-  bool valid = output ? GPIO_IS_VALID_OUTPUT_GPIO(pin) : GPIO_IS_VALID_GPIO(pin);
-  if(!valid) {
+  if(!obj[key].is<int>() || !validGPIO(pin, output)) { // null ou texte valait GPIO 0
     LOG_EF("Invalid GPIO %d for %s, keeping %u\n", pin, key, current);
     return current;
   }
   return (uint8_t)pin;
+}
+// Bandes du CC1101 telles que les découpe setPA d'ELECHOUSE_CC1101 : entre elles, la puissance écrite
+// n'est pas initialisée. NaN échoue à toutes les comparaisons.
+bool validFrequency(float mhz) {
+  return (mhz >= 300.0f && mhz <= 348.0f) || (mhz >= 378.0f && mhz <= 464.0f) || (mhz >= 779.0f && mhz <= 928.0f);
 }
 // Réglage flottant hors plage (ou NaN, qui échoue aux deux comparaisons) : on garde la valeur courante.
 static float parseRange(JsonObject &obj, const char *key, float current, float lo, float hi) {
@@ -4659,7 +4672,8 @@ void transceiver_config_t::fromJSON(JsonObject& obj) {
     this->TXPin = parsePin(obj, "TXPin", this->TXPin, true);
     // Plages du CC1101 (fiche technique et ELECHOUSE_CC1101) : kHz pour la bande et la déviation, MHz pour la fréquence.
     this->rxBandwidth = parseRange(obj, "rxBandwidth", this->rxBandwidth, 58.03f, 812.5f);
-    this->frequency = parseRange(obj, "frequency", this->frequency, 300.0f, 928.0f);
+    float freq = parseRange(obj, "frequency", this->frequency, 300.0f, 928.0f);
+    if(validFrequency(freq)) this->frequency = freq;
     this->deviation = parseRange(obj, "deviation", this->deviation, 1.58f, 380.85f);
     if(obj.containsKey("enabled")) this->enabled = obj["enabled"];
     if(obj.containsKey("txPower")) this->txPower = obj["txPower"];

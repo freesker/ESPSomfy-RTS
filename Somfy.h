@@ -82,6 +82,8 @@ enum class tilt_types : byte {
 };
 String translateSomfyCommand(const somfy_commands cmd);
 somfy_commands translateSomfyCommand(const String& string);
+bool validGPIO(int pin, bool output);
+bool validFrequency(float mhz);
 
 #define MAX_TIMINGS 300
 #define MAX_RX_BUFFER 3

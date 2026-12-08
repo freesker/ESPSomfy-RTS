@@ -671,7 +671,7 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
 // Valeurs du fichier contrôlées comme celles reçues en JSON : une broche absente de la puce (sauvegarde
 // d'un autre SoC, fichier modifié) ou un réglage hors des plages du CC1101 garde la valeur courante.
 static uint8_t restorePin(uint8_t pin, uint8_t current, bool output) {
-  if(pin < 64 && (output ? GPIO_IS_VALID_OUTPUT_GPIO(pin) : GPIO_IS_VALID_GPIO(pin))) return pin;
+  if(validGPIO(pin, output)) return pin;
   LOG_EF("Invalid GPIO %u in backup, keeping %u\n", pin, current);
   return current;
 }
@@ -692,7 +692,8 @@ bool ShadeConfigFile::readTransRecord(transceiver_config_t &cfg) {
     cfg.MISOPin = restorePin(this->readUInt8(cfg.MISOPin), cfg.MISOPin, false);
     cfg.TXPin = restorePin(this->readUInt8(cfg.TXPin), cfg.TXPin, true);
     cfg.RXPin = restorePin(this->readUInt8(cfg.RXPin), cfg.RXPin, false);
-    cfg.frequency = restoreRange(this->readFloat(cfg.frequency), cfg.frequency, 300.0f, 928.0f);
+    float freq = this->readFloat(cfg.frequency);
+    if(validFrequency(freq)) cfg.frequency = freq;
     cfg.rxBandwidth = restoreRange(this->readFloat(cfg.rxBandwidth), cfg.rxBandwidth, 58.03f, 812.5f);
     cfg.deviation = restoreRange(this->readFloat(cfg.deviation), cfg.deviation, 1.58f, 380.85f);
     cfg.txPower = this->readInt8(cfg.txPower);  
