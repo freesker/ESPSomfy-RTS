@@ -237,6 +237,7 @@ class SomfyRemote {
     somfy_frame_t lastFrame;
     bool flipCommands = false;
     uint16_t lastRollingCode = 0;
+    static bool hideRollingCodes; // Positionné par /discovery hors authentification : toJSON omet lastRollingCode.
     uint8_t flags = 0;
     uint8_t bitLength = 0;
     uint8_t repeats = 1;

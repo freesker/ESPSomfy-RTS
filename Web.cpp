@@ -321,6 +321,9 @@ void Web::handleController(WebServer &server) {
     resp.beginObject("version");
     git.toJSON(resp);
     resp.endObject();
+    // Route appelée sans clé par l'intégration Home Assistant (port 8081) : on garde volets, groupes et
+    // pièces, mais un client non authentifié ne reçoit pas les codes tournants.
+    SomfyRemote::hideRollingCodes = !this->hasValidToken(server, false);
     resp.beginArray("rooms");
     somfy.toJSONRooms(resp);
     resp.endArray();
@@ -871,6 +874,9 @@ void Web::handleDiscovery(WebServer &server) {
     resp.addElem("min", ESP.getMinFreeHeap());
     resp.addElem("total", ESP.getHeapSize());
     resp.endObject();
+    // Route appelée sans clé par l'intégration Home Assistant (port 8081) : on garde volets, groupes et
+    // pièces, mais un client non authentifié ne reçoit pas les codes tournants.
+    SomfyRemote::hideRollingCodes = !this->hasValidToken(server, false);
     resp.beginArray("rooms");
     somfy.toJSONRooms(resp);
     resp.endArray();
@@ -882,6 +888,7 @@ void Web::handleDiscovery(WebServer &server) {
     resp.endArray();
     resp.endObject();
     resp.endResponse();
+    SomfyRemote::hideRollingCodes = false;
     net.needsBroadcast = true;
   }
   else

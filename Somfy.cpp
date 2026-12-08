@@ -3210,7 +3210,7 @@ void SomfyShade::toJSON(JsonResponse &json) {
   json.addElem("upTime", (uint32_t)this->upTime);
   json.addElem("downTime", (uint32_t)this->downTime);
   json.addElem("paired", this->paired);
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
   json.addElem("position", this->transformPosition(this->currentPos));
   json.addElem("tiltType", static_cast<uint8_t>(this->tiltType));
   json.addElem("tiltPosition", this->transformPosition(this->currentTiltPos));
@@ -3342,7 +3342,7 @@ void SomfyGroup::toJSON(JsonResponse &json) {
   json.addElem("roomId", this->roomId);
   json.addElem("name", this->name);
   json.addElem("remoteAddress", (uint32_t)this->m_remoteAddress);
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
   json.addElem("bitLength", this->bitLength);
   json.addElem("proto", static_cast<uint8_t>(this->proto));
   json.addElem("sunSensor", this->hasSunSensor());
@@ -3370,7 +3370,7 @@ void SomfyGroup::toJSONRef(JsonResponse &json) {
   json.addElem("roomId", this->roomId);
   json.addElem("name", this->name);
   json.addElem("remoteAddress", (uint32_t)this->m_remoteAddress);
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
   json.addElem("bitLength", this->bitLength);
   json.addElem("proto", static_cast<uint8_t>(this->proto));
   json.addElem("sunSensor", this->hasSunSensor());
@@ -3411,9 +3411,10 @@ bool SomfyGroup::toJSON(JsonObject &obj) {
 }
 */
 
+bool SomfyRemote::hideRollingCodes = false;
 void SomfyRemote::toJSON(JsonResponse &json) {
   json.addElem("remoteAddress", (uint32_t)this->getRemoteAddress());
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
 }
 /*
 bool SomfyRemote::toJSON(JsonObject &obj) {
