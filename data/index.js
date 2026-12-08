@@ -2495,7 +2495,10 @@ class Somfy {
                     if (elDrag === items[i]) curr = i;
                 }
                 if (curr !== end) {
-                    this.before(elDrag);
+                    // Vers le bas on se place après la cible, ce qui permet d'atteindre la dernière position.
+                    if (curr < end) this.after(elDrag);
+                    else this.before(elDrag);
+                    items = list.querySelectorAll(itemclass);
                     changed = true;
                 }
             }
@@ -2518,6 +2521,7 @@ class Somfy {
             if (changed && typeof onChanged === 'function') {
                 onChanged(list);
             }
+            changed = false;
             this.classList.remove('dragging');
         };
         [].forEach.call(items, (item) => {
