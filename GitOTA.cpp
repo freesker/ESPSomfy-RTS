@@ -553,7 +553,7 @@ bool GitUpdater::findReleaseDigests(const char *name, char *fwDigest, char *fsDi
   bool found = false;
   if(repo->getReleases(GIT_MAX_RELEASES) == 0) {
     for(uint8_t i = 0; i < GIT_MAX_RELEASES; i++) {
-      if(repo->releases[i].id == 0 || strcmp(repo->releases[i].name, name) != 0) continue;
+      if(repo->releases[i].id == 0 || strcmp(repo->releases[i].version.name, name) != 0) continue;
       strlcpy(fwDigest, repo->releases[i].fwDigest, 65);
       strlcpy(fsDigest, repo->releases[i].fsDigest, 65);
       found = true;

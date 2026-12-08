@@ -1098,7 +1098,8 @@ void Web::handleDownloadFirmware(WebServer &server) {
   else {
     for(uint8_t i = 0; i < GIT_MAX_RELEASES; i++) {
       if(repo->releases[i].id == 0) continue;
-      if(strcmp(repo->releases[i].name, ver) == 0) rel = &repo->releases[i];
+      // L'interface envoie le tag (version.name) ; le titre reste accepté pour les clients existants.
+      if(strcmp(repo->releases[i].version.name, ver) == 0 || strcmp(repo->releases[i].name, ver) == 0) rel = &repo->releases[i];
     }
   }
   if(!rel || rel->id == 0) {
@@ -1118,7 +1119,8 @@ void Web::handleDownloadFirmware(WebServer &server) {
   rel->toJSON(resp);
   resp.endObject();
   resp.endResponse();
-  strlcpy(git.targetRelease, rel->name, sizeof(git.targetRelease));
+  // L'URL de téléchargement GitHub (/releases/download/<tag>/) attend le tag, pas le titre de la release.
+  strlcpy(git.targetRelease, rel->main ? rel->name : rel->version.name, sizeof(git.targetRelease));
   strlcpy(git.targetFwDigest, rel->fwDigest, sizeof(git.targetFwDigest));
   strlcpy(git.targetFsDigest, rel->fsDigest, sizeof(git.targetFsDigest));
   git.status = GIT_AWAITING_UPDATE;
