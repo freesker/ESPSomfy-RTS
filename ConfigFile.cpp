@@ -110,28 +110,25 @@ bool ConfigFile::readString(char *buff, size_t len) {
   }
   return false;
 }
-bool ConfigFile::skipValue(size_t len) {
+bool ConfigFile::skipValue() {
   if(!this->file) return false;
   uint8_t quotes = 0;
-  uint8_t j = 0;
-  while(j < len) {
-    uint8_t val;
-    j++;
-    if(this->file.read(&val, 1) == 1) {
-      switch(val) {
-        case CFG_VALUE_SEP:
-          if(quotes >= 2 || quotes == 0) return true;
-          break;
-        case CFG_REC_END:
-          return true;
-        case CFG_TOK_QUOTE:
-          quotes++;
-          break;
-      }
+  uint8_t val;
+  // Comme readVarString : on va jusqu'au séparateur hors guillemets. Une borne en caractères s'arrêtait
+  // avant le guillemet fermant et le séparateur d'une chaîne de longueur maximale (len + 2 caractères).
+  while(this->file.read(&val, 1) == 1) {
+    switch(val) {
+      case CFG_VALUE_SEP:
+        if(quotes != 1) return true;
+        break;
+      case CFG_REC_END:
+        return true;
+      case CFG_TOK_QUOTE:
+        quotes++;
+        break;
     }
-    else return false;
   }
-  return true;
+  return false;
 }
 bool ConfigFile::readVarString(char *buff, size_t len) {
   if(!this->file) return false;
@@ -177,12 +174,14 @@ bool ConfigFile::writeString(const char *val, size_t len, const char tok) {
 }
 bool ConfigFile::writeVarString(const char *val, const char tok) {
   if(!this->isOpen()) return false;
-  int slen = strlen(val);
-  this->writeChar(CFG_TOK_QUOTE);
-  if(slen > 0) if(this->file.write((uint8_t *)val, slen) != slen) return false;
-  this->writeChar(CFG_TOK_QUOTE);
-  if(tok != CFG_TOK_NONE) return this->writeChar(tok);
-  return true;
+  // Le guillemet et la fin de ligne délimitent les champs : ils sont remplacés (sans changer la longueur,
+  // qui entre dans la taille d'enregistrement de l'en-tête) pour ne pas désynchroniser la relecture.
+  bool ok = this->writeChar(CFG_TOK_QUOTE);
+  for(const char *p = val; *p; p++)
+    ok = this->writeChar(*p == CFG_TOK_QUOTE || *p == CFG_REC_END ? '_' : *p) && ok;
+  ok = this->writeChar(CFG_TOK_QUOTE) && ok;
+  if(tok != CFG_TOK_NONE) ok = this->writeChar(tok) && ok;
+  return ok;
 }
 bool ConfigFile::writeChar(const char val) {
   if(!this->isOpen()) return false;
@@ -606,7 +605,8 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
     uint32_t startPos = this->file.position();
     if(opts.network) {
       LOG_DLN("Reading network settings from file...");
-      settings.connType = static_cast<conn_types_t>(this->readUInt8(static_cast<uint8_t>(conn_types_t::unset)));
+      const uint8_t ctype = this->readUInt8(static_cast<uint8_t>(conn_types_t::unset));
+      if(ctype <= static_cast<uint8_t>(conn_types_t::ap)) settings.connType = static_cast<conn_types_t>(ctype);
       settings.IP.dhcp = this->readBool(true);
       char ip[24];
       this->readVarString(ip, sizeof(ip));
@@ -621,13 +621,13 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
       settings.IP.dns2.fromString(ip);
     }
     else {
-      this->skipValue(4); // connType
-      this->skipValue(6); // dhcp flag
-      this->skipValue(24); // ip
-      this->skipValue(24); // gateway
-      this->skipValue(24); // subnet
-      this->skipValue(24); // dns1
-      this->skipValue(24); // dns2
+      this->skipValue(); // connType
+      this->skipValue(); // dhcp flag
+      this->skipValue(); // ip
+      this->skipValue(); // gateway
+      this->skipValue(); // subnet
+      this->skipValue(); // dns1
+      this->skipValue(); // dns2
     }
     if(this->header.version >= 22) {
       if(opts.mqtt) {
@@ -639,12 +639,12 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
         this->readVarString(settings.MQTT.discoTopic, sizeof(settings.MQTT.discoTopic));
       }
       else {
-        this->skipValue(sizeof(settings.MQTT.protocol));
-        this->skipValue(sizeof(settings.MQTT.hostname));
-        this->skipValue(6); // Port
-        this->skipValue(6); // pubDisco
-        this->skipValue(sizeof(settings.MQTT.rootTopic));
-        this->skipValue(sizeof(settings.MQTT.discoTopic));
+        this->skipValue(); // protocol
+        this->skipValue(); // hostname
+        this->skipValue(); // Port
+        this->skipValue(); // pubDisco
+        this->skipValue(); // rootTopic
+        this->skipValue(); // discoTopic
       }
     }
     // Now lets check to see if we are the same board.  If we are then we will restore
