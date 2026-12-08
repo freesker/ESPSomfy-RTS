@@ -34,7 +34,7 @@ uint8_t rxmode = 0;  // Indicates whether the radio is in receive mode.  Just to
 #define TILT_REPEATS 15
 #define TX_QUEUE_DELAY 100
 
-static int interruptPin = 0;
+static int interruptPin = -1; // -1 : aucune interruption attachée (GPIO 0 est une broche RX valide).
 static uint8_t bit_length = 56;
 somfy_commands translateSomfyCommand(const String& string) {
     if (string.equalsIgnoreCase("My")) return somfy_commands::My;
@@ -4471,8 +4471,8 @@ void Transceiver::processFrequencyScan(bool received) {
 void Transceiver::endFrequencyScan() {
   if(rxmode == 3) {
     rxmode = 0;
-    if(interruptPin > 0) detachInterrupt(interruptPin); 
-    interruptPin = 0;
+    if(interruptPin >= 0) detachInterrupt(interruptPin); 
+    interruptPin = -1;
     this->config.apply();
     this->emitFrequencyScan();
   }
@@ -4582,8 +4582,8 @@ void Transceiver::enableReceive(void) {
 }
 void Transceiver::disableReceive(void) { 
   rxmode = 0;
-  if(interruptPin > 0) detachInterrupt(interruptPin); 
-  interruptPin = 0;
+  if(interruptPin >= 0) detachInterrupt(interruptPin); 
+  interruptPin = -1;
   // Une trame interrompue (émission en pleine réception) laissait cpt_synchro_hw non nul jusqu'au
   // front suivant, ce qui bloquait la file d'émission des répéteurs sur un canal silencieux.
   somfy_rx.clear();
