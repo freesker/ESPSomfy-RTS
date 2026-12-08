@@ -1564,6 +1564,10 @@ class General {
                 else if (objApiKey && objApiKey.apiKey) {
                     security.apiKey = objApiKey.apiKey;
                     security.authenticated = true;
+                    // Garder le type et les permissions en phase sans attendre un rechargement.
+                    security.type = sec.type;
+                    security.permissions = sec.permissions;
+                    document.getElementById('divContainer').setAttribute('data-securitytype', sec.type);
                 }
             });
         });
