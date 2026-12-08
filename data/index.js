@@ -96,12 +96,11 @@ Number.prototype.fmt = function (format, empty) {
     if (isNaN(this)) return empty || '';
     if (typeof format === 'undefined') return this.toString();
     let isNegative = this < 0;
-    let tok = ['#', '0'];
     let pfx = '', sfx = '', fmt = format.replace(/[^#\.0\,]/g, '');
     let dec = fmt.lastIndexOf('.') > 0 ? fmt.length - (fmt.lastIndexOf('.') + 1) : 0,
         fw = '', fd = '', vw = '', vd = '', rw = '', rd = '';
     let val = String(Math.abs(this).round(dec));
-    let ret = '', commaChar = ',', decChar = '.';
+    let commaChar = ',', decChar = '.';
     for (var i = 0; i < format.length; i++) {
         let c = format.charAt(i);
         if (c === '#' || c === '0' || c === '.' || c === ',')
@@ -129,7 +128,6 @@ Number.prototype.fmt = function (format, empty) {
         fd = fmt.substring(fmt.lastIndexOf('.') + 1);
         vw = val.substring(0, val.lastIndexOf('.'));
         vd = val.substring(val.lastIndexOf('.') + 1);
-        let ds = val.substring(val.lastIndexOf('.'), val.length);
         for (let i = 0; i < fd.length; i++) {
             if (fd.charAt(i) === '#' && vd.charAt(i) !== '0') {
                 rd += vd.charAt(i);
@@ -337,78 +335,6 @@ function getJSONSync(url, cb) {
     xhr.open('GET', baseUrl.length > 0 ? `${baseUrl}${url}` : url, true);
     xhr.setRequestHeader('apikey', security.apiKey);
     xhr.send();
-}
-function getText(url, cb) {
-    let xhr = new XMLHttpRequest();
-    console.log({ get: url });
-    xhr.open('GET', baseUrl.length > 0 ? `${baseUrl}${url}` : url, true);
-    xhr.setRequestHeader('apikey', security.apiKey);
-    xhr.responseType = 'text';
-    xhr.onload = () => {
-        let status = xhr.status;
-        if (status !== 200) {
-            let err = xhr.response || {};
-            err.htmlError = status;
-            err.service = `GET ${url}`;
-            if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-            handleUnauthorized(status);
-            cb(err, null);
-        }
-        else
-            cb(null, xhr.response);
-    };
-    xhr.onerror = (evt) => {
-        let err = {
-            htmlError: xhr.status || 500,
-            service: `GET ${url}`
-        };
-        if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-        cb(err, null);
-    };
-    xhr.send();
-}
-function postJSONSync(url, data, cb) {
-    let overlay = ui.waitMessage(document.getElementById('divContainer'));
-    try {
-        let xhr = new XMLHttpRequest();
-        console.log({ post: url, data: data });
-        let fd = new FormData();
-        for (let name in data) {
-            fd.append(name, data[name]);
-        }
-        xhr.open('POST', baseUrl.length > 0 ? `${baseUrl}${url}` : url, true);
-        xhr.responseType = 'json';
-        xhr.setRequestHeader('Accept', 'application/json');
-        xhr.setRequestHeader('apikey', security.apiKey);
-        xhr.onload = () => {
-            overlay.remove();
-            let status = xhr.status;
-            console.log(xhr);
-            if (status !== 200) {
-                let err = xhr.response || {};
-                err.htmlError = status;
-                err.service = `POST ${url}`;
-                err.data = data;
-                if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-                handleUnauthorized(status);
-                cb(err, null);
-            }
-            else {
-                cb(null, xhr.response);
-            }
-        };
-        xhr.onerror = (evt) => {
-            overlay.remove();
-            console.log(xhr);
-            let err = {
-                htmlError: xhr.status || 500,
-                service: `POST ${url}`
-            };
-            if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-            cb(err, null);
-        };
-        xhr.send(fd);
-    } catch (err) { overlay.remove(); ui.serviceError(document.getElementById('divContainer'), err); }
 }
 function putJSON(url, data, cb) {
     let xhr = new XMLHttpRequest();
@@ -666,6 +592,7 @@ async function reopenSocket() {
     tConnect = null;
     await initSockets();
 }
+/* exported init */ // Appelée par index.html.
 async function init() {
     await security.init();
     general.init();
@@ -1216,7 +1143,6 @@ class Security {
     apiKey = '';
     permissions = 0;
     async init() {
-        let fld = document.getElementById('divUnauthenticated').querySelector('.pin-digit[data-bind="security.pin.d0"]');
         document.getElementById('divUnauthenticated').querySelector('.pin-digit[data-bind="login.pin.d3"]').addEventListener('digitentered', (evt) => {
             security.login();
         });
@@ -2034,7 +1960,6 @@ class Somfy {
     }
     saveRadio() {
         let valid = true;
-        let getIntValue = (fld) => { return parseInt(document.getElementById(fld).value, 10); };
         let trans = ui.fromElement(document.getElementById('divTransceiverSettings')).transceiver;
         // Check to make sure we have a trans type.
         if (typeof trans.config.type === 'undefined' || trans.config.type === '' || trans.config.type === 'none') {
@@ -2941,9 +2866,6 @@ class Somfy {
         row.setAttribute('data-valid', frame.valid);
         // The socket is not sending the current date so we will snag the current receive date from
         // the browser.
-        let fnFmtDate = (dt) => {
-            return `${(dt.getMonth() + 1).fmt('00')}/${dt.getDate().fmt('00')} ${dt.getHours().fmt('00')}:${dt.getMinutes().fmt('00')}:${dt.getSeconds().fmt('00')}.${dt.getMilliseconds().fmt('000')}`;
-        };
         let fnFmtTime = (dt) => {
             return `${dt.getHours().fmt('00')}:${dt.getMinutes().fmt('00')}:${dt.getSeconds().fmt('00')}.${dt.getMilliseconds().fmt('000')}`;
         };
@@ -4123,7 +4045,6 @@ class Somfy {
         });
         let btnUnpairFromGroup = div.querySelector('#btnUnpairFromGroup');
         btnUnpairFromGroup.addEventListener('click', (evt) => {
-            let obj = ui.fromElement(div);
             putJSONSync('/groupCommand', { groupId: groupId, command: 'prog', repeat: 1 }, (err, shade) => {
                 if (err) ui.serviceError(err);
                 else {
@@ -4387,7 +4308,6 @@ class Firmware {
     initialized = false;
     init() { this.initialized = true; }
     isMobile() {
-        let agt = navigator.userAgent.toLowerCase();
         return /Android|iPhone|iPad|iPod|BlackBerry|BB|PlayBook|IEMobile|Windows Phone|Kindle|Silk|Opera Mini/i.test(navigator.userAgent);
     }
     async backup() {
@@ -4701,10 +4621,8 @@ class Firmware {
         console.log(tagName);
         let r = await this.getReleaseInfo(tagName);
         console.log(r);
-        let fnToItem = (txt, tag) => {  }
         if (r.resp.ok) {
             // Convert this to html.
-            let lines = r.info.body.split('\r\n');
             let ctx = { html: '', llvl: 0, lines: r.info.body.split('\r\n'), ndx: 0 };
             ctx.toHead = function (txt) {
                 let num = txt.indexOf(' ');
