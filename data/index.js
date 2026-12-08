@@ -4653,12 +4653,12 @@ class Firmware {
             let ctx = { html: '', llvl: 0, lines: (r.info.body || '').split(/\r?\n/), ndx: 0 };
             ctx.toHead = function (txt) {
                 let num = txt.indexOf(' ');
-                return `<h${esc(num)}>${esc(txt.substring(num).trim())}</h${esc(num)}>`;
+                return `<h${num}>${esc(txt.substring(num).trim())}</h${num}>`;
             };
             ctx.toUL = function () {
                 let txt = this.lines[this.ndx++];
                 let tok = this.token(txt);
-                this.html += `<ul>${esc(this.toLI(tok.txt))}`;
+                this.html += `<ul>${this.toLI(tok.txt)}`;
                 while (this.ndx < this.lines.length) {
                     txt = this.lines[this.ndx];
                     let t = this.token(txt);
