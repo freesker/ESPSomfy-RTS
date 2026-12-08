@@ -470,6 +470,7 @@ bool ShadeConfigFile::validate() {
       //uint32_t pos = this->file.position();
       if(!this->seekChar(CFG_REC_END)) {
         LOG_EF("Failed to find the repeater record end %d\n", recs);
+        return false;
       }
       recs++;
       

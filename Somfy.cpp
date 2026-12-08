@@ -593,10 +593,22 @@ bool SomfyShadeController::commit() {
 bool SomfyShadeController::writeBackup() {
   if(git.lockFS) return false;
   esp_task_wdt_reset(); // Make sure we don't reset inadvertently.
+  // Écriture dans un fichier temporaire validé puis renommé : controller.backup est le dernier repli de
+  // begin(), une coupure ou un système de fichiers plein pendant l'écriture ne doit pas le détruire.
   ShadeConfigFile file;
-  if(!file.begin("/controller.backup", false)) return false;
+  if(!file.begin("/controller.tmp", false)) return false;
   bool ok = file.backup(this);
   file.end();
+  if(ok) {
+    ShadeConfigFile check;
+    ok = check.begin("/controller.tmp", true) && check.validate();
+    check.end();
+  }
+  if(ok) ok = LittleFS.rename("/controller.tmp", "/controller.backup");
+  if(!ok) {
+    LOG_ELN("Error writing controller.backup");
+    LittleFS.remove("/controller.tmp");
+  }
   return ok;
 }
 // Retire des groupes les ids de volets qui n'existent plus (backup d'un autre appareil, ancien

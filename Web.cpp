@@ -945,8 +945,9 @@ void Web::handleBackup(WebServer &server, bool attach) {
     server.sendHeader(F("Access-Control-Expose-Headers"), F("Content-Disposition"));
   }
   LOG_DLN("Saving current shade information");
-  somfy.writeBackup();
-  File file = LittleFS.open("/controller.backup", "r");
+  // Sans écriture réussie, controller.backup serait une version antérieure : ne pas la servir.
+  File file;
+  if(somfy.writeBackup()) file = LittleFS.open("/controller.backup", "r");
   if (!file) {
     LOG_ELN("Error opening shades.cfg");
     server.send(500, _encoding_text, "shades.cfg");
