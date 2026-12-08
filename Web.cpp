@@ -1726,7 +1726,9 @@ void Web::begin() {
       SomfyShade* shade = somfy.getShadeById(shadeId);
       if (shade) {
         // Send the command to the shade.
-        if(tilt < 0) tilt = shade->myPos;
+        // Sans tilt fourni : celui de la position My (sinon le tilt courant), dans le repère affiché
+        // comme les paramètres. La position de levage My était utilisée par erreur.
+        if(tilt < 0) tilt = shade->transformPosition(shade->myTiltPos >= 0 ? shade->myTiltPos : shade->currentTiltPos);
         if(shade->tiltType == tilt_types::none) tilt = -1;
         if(pos >= 0 && pos <= 100)
           shade->setMyPosition(shade->transformPosition(pos), shade->transformPosition(tilt));
