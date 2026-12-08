@@ -3884,8 +3884,9 @@ void SomfyRemote::repeatFrame(uint8_t repeat) {
   }
   somfy.transceiver.beginTransmit();
   byte frm[10];
-  this->lastFrame.encodeFrame(frm);
+  // Suite de l'appui précédent : la première trame prend l'index suivant au lieu de rejouer le dernier.
   this->lastFrame.repeats++;
+  this->lastFrame.encodeFrame(frm);
   somfy.transceiver.sendFrame(frm, this->bitLength == 56 ? 2 : 12, this->bitLength);
   for(uint8_t i = 0; i < repeat; i++) {
     this->lastFrame.repeats++;
@@ -3903,6 +3904,9 @@ void SomfyShadeController::sendFrame(somfy_frame_t &frame, uint8_t repeat) {
   somfy.transceiver.beginTransmit();
   byte frm[10];
   uint8_t total = frame.repeats;
+  // La première trame est la trame d'initiation (répétition 0, octet 7 à 196 en 80 bits), comme
+  // celle d'une vraie télécommande, et non la trame encodée avec le nombre total de répétitions.
+  frame.repeats = 0;
   frame.encodeFrame(frm);
   this->transceiver.sendFrame(frm, frame.bitLength == 56 ? 2 : 12, frame.bitLength);
   for(uint8_t i = 0; i < repeat; i++) {
