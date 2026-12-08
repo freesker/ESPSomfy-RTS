@@ -621,7 +621,10 @@ bool Network::openSoftAP() {
   LOG_ILN("Turning the HotSpot On");
   esp_task_wdt_reset(); // Make sure we do not reboot here.
   // Appareil neuf (aucun réseau configuré) : point d'accès ouvert pour l'onboarding. Sinon la clé WPA2.
-  bool onboarding = strlen(settings.WIFI.ssid) == 0 && settings.connType == conn_types_t::unset;
+  // ConfigSettings::load() passe connType de unset à wifi dès le premier démarrage : un mode Wi-Fi
+  // sans SSID compte donc aussi comme non configuré. Un appareil en Ethernet garde la clé.
+  bool onboarding = strlen(settings.WIFI.ssid) == 0 &&
+    (settings.connType == conn_types_t::unset || settings.connType == conn_types_t::wifi);
   const char *apKey = onboarding ? nullptr : settings.WIFI.apPassphrase;
   if(apKey) LOG_IF("Fallback hotspot protected, passphrase: %s\n", apKey);
   WiFi.softAP(strlen(settings.hostname) > 0 ? settings.hostname : "ESPSomfy RTS", apKey);
