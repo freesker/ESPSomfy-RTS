@@ -426,16 +426,18 @@ void GitUpdater::checkForUpdate() {
   this->status = GIT_STATUS_CHECK;
   settings.printAvailHeap();  
   this->lastCheck = millis();
-  if(this->checkInternet() == 0) {
-    GitRepo repo;
+  // GitRepo (≈2 Ko) sur le tas comme ailleurs : sur la pile de loopTask il s'ajoutait au handshake TLS.
+  GitRepo *repo = nullptr;
+  if(this->checkInternet() == 0 && (repo = new GitRepo())) {
     this->updateAvailable = false;
-    this->error = repo.getReleases(2);
+    this->error = repo->getReleases(2);
     if(this->error == 0) { // Get 2 releases so we can filter our pre-releases
-      this->setCurrentRelease(repo);
+      this->setCurrentRelease(*repo);
     }
     else {
       this->emitUpdateCheck();
     }
+    delete repo;
   }
   this->status = GIT_STATUS_READY;
 }
