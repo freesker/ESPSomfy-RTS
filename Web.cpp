@@ -2349,7 +2349,13 @@ void Web::begin() {
       JsonObject obj = doc.as<JsonObject>();
       HTTPMethod method = server.method();
       if (method == HTTP_POST || method == HTTP_PUT) {
-        settings.Security.fromJSON(obj);
+        // Réglages appliqués sur une copie : un type sans identifiant valide verrouillerait l'appareil.
+        SecuritySettings sec = settings.Security;
+        if(!sec.fromJSON(obj)) {
+          sendError(server, 400, "Invalid security settings");
+          return;
+        }
+        settings.Security = sec;
         settings.Security.save();
         char token[65];
         webServer.createAPIToken(server.client().remoteIP(), token);

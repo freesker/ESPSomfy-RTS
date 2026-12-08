@@ -508,13 +508,27 @@ bool SecuritySettings::begin() {
   this->load();
   return true;
 }
+// Une valeur trop longue serait tronquée sans le dire par strlcpy (un pin de 6 chiffres réduit à 4).
+static bool fitsIn(JsonObject &obj, const char *prop, size_t size) {
+  const char *val = obj[prop];
+  return !val || strlen(val) < size;
+}
+// Retourne false si le résultat ne permettrait plus de se connecter (type inconnu, mot de passe ou pin
+// absent) : l'appelant ne doit alors rien appliquer ni enregistrer.
 bool SecuritySettings::fromJSON(JsonObject &obj) {
+  if(!fitsIn(obj, "username", sizeof(this->username)) || !fitsIn(obj, "password", sizeof(this->password)) ||
+     !fitsIn(obj, "pin", sizeof(this->pin))) return false;
   if(obj.containsKey("type")) this->type = static_cast<security_types>(obj["type"].as<uint8_t>());
   this->parseValueString(obj, "username", this->username, sizeof(this->username));
   this->parseSecretString(obj, "password", this->password, sizeof(this->password), false);
   this->parseSecretString(obj, "pin", this->pin, sizeof(this->pin), false);
   if(obj.containsKey("permissions")) this->permissions = obj["permissions"];
-  return true;
+  switch(this->type) {
+    case security_types::None: return true;
+    case security_types::PinEntry: return strlen(this->pin) == 4;
+    case security_types::Password: return this->username[0] != '\0' && this->password[0] != '\0';
+  }
+  return false;
 }
 bool SecuritySettings::toJSON(JsonObject &obj) {
   obj["type"] = static_cast<uint8_t>(this->type);
