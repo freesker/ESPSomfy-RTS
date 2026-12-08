@@ -183,6 +183,7 @@ bool SSDPClass::begin() {
   return true;
 }
 void SSDPClass::end() { 
+  this->isStarted = false; // Même sans serveur connecté : sinon loop() ne relançait jamais begin().
   if(!this->_server || !this->_server.connected()) return; // server isn't connected nothing to do
   #ifdef DEBUG_SSDP
   DEBUG_SSDP.printf(PSTR("SSDP end ...\n "));

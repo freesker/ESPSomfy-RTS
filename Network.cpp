@@ -192,7 +192,8 @@ void Network::loop() {
   sockEmit.loop();
   mqtt.loop();
   if(settings.ssdpBroadcast && this->connected()) {
-    if(!SSDP.isStarted) SSDP.begin();
+    // Après un échec de listenMulticast, nouvel essai toutes les 30 s et non à chaque passage de loop().
+    if(!SSDP.isStarted && reached(this->ssdpRetryAt) && !SSDP.begin()) this->ssdpRetryAt = millis() + 30000;
     if(SSDP.isStarted) SSDP.loop();
   }
   else if(!settings.ssdpBroadcast && SSDP.isStarted) SSDP.end();
