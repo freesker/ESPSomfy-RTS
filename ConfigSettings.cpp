@@ -345,7 +345,6 @@ bool MQTTSettings::fromJSON(JsonObject &obj) {
 }
 bool MQTTSettings::save() {
   pref.begin("MQTT");
-  pref.clear();
   pref.putString("protocol", this->protocol);
   pref.putString("hostname", this->hostname);
   pref.putShort("port", this->port);
@@ -389,7 +388,6 @@ bool NTPSettings::begin() {
 }
 bool NTPSettings::save() {
   pref.begin("NTP");
-  pref.clear();
   pref.putString("ntpServer", this->ntpServer);
   pref.putString("posixZone", this->posixZone);
   pref.end();
@@ -466,7 +464,6 @@ void IPSettings::toJSON(JsonResponse &json) {
 
 bool IPSettings::save() {
   pref.begin("IP");
-  pref.clear();
   pref.putBool("dhcp", this->dhcp);
   pref.putString("ip", this->ip.toString());
   pref.putString("gateway", this->gateway.toString());
@@ -551,14 +548,15 @@ void SecuritySettings::toJSON(JsonResponse &json) {
 }
 
 bool SecuritySettings::save() {
+  // Pas de clear() : une coupure ou une NVS pleine entre l'effacement et la réécriture laissait l'appareil
+  // sans authentification (type absent = None). Chaque clé est écrasée et le type est écrit en dernier.
   pref.begin("SEC");
-  pref.clear();
-  pref.putChar("type", static_cast<uint8_t>(this->type));
   pref.putString("username", this->username);
   pref.putString("password", this->password);
   pref.putString("pin", this->pin);
   pref.putString("secret", this->secret);
   pref.putChar("permissions", this->permissions);
+  pref.putChar("type", static_cast<uint8_t>(this->type));
   pref.end();
   return true;
 }
@@ -639,7 +637,6 @@ void WifiSettings::toJSON(JsonResponse &json, bool showApKey) {
 
 bool WifiSettings::save() {
   pref.begin("WIFI");
-  pref.clear();
   pref.putString("ssid", this->ssid);
   pref.putString("passphrase", this->passphrase);
   pref.putString("apPass", this->apPassphrase);
@@ -778,7 +775,6 @@ bool EthernetSettings::usesPin(uint8_t pin) {
 }
 bool EthernetSettings::save() {
   pref.begin("ETH");
-  pref.clear();
   pref.putChar("boardType", this->boardType);
   pref.putChar("phyAddress", this->phyAddress);
   pref.putChar("phyType", static_cast<uint8_t>(this->phyType));
