@@ -117,8 +117,8 @@ jobs:
         run: |
           APP=$(tr -d '[:space:]' < data/appversion)
           rm -rf build/data && mkdir -p build && cp -r data build/data
-          sed -i -E "s/\?v=[0-9A-Za-z.]+/?v=$APP/g" build/data/index.html
-          sed -i -E "s/appVersion = 'v[0-9A-Za-z.]+'/appVersion = 'v$APP'/" build/data/index.js
+          sed -i -E "s/\?v=[0-9A-Za-z.-]+/?v=$APP/g" build/data/index.html
+          sed -i -E "s/appVersion = 'v[0-9A-Za-z.-]+'/appVersion = 'v$APP'/" build/data/index.js
           for f in build/data/index.js build/data/index.html build/data/main.css build/data/widgets.css build/data/icons.css build/data/icon.svg; do gzip -9 -k -n "$f"; done
           ls -la build/data
 

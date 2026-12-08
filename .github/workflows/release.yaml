@@ -18,8 +18,32 @@ env:
   WEB_SOCKET_VERSION: "2.4.0"
 
 jobs:
+  check:
+    name: Cohérence des versions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Vérifier que le tag correspond aux versions embarquées
+        # Sans ce contrôle, une release v2.5.0 construite avec FW_VERSION v2.4.7 se croirait toujours
+        # en 2.4.7 et proposerait indéfiniment la mise à jour vers elle-même.
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          APP=$(tr -d '[:space:]' < data/appversion)
+          FW=$(sed -nE 's/^#define FW_VERSION "v([^"]+)"/\1/p' ConfigSettings.h)
+          JS=$(sed -nE "s/^\s*appVersion = 'v([^']+)';/\1/p" data/index.js)
+          echo "tag=$TAG appversion=$APP FW_VERSION=$FW index.js=$JS"
+          test "$TAG" = "$APP" || { echo "Le tag $GITHUB_REF_NAME ne correspond pas à data/appversion"; exit 1; }
+          test "$APP" = "$FW" || { echo "FW_VERSION (ConfigSettings.h) ne correspond pas à data/appversion"; exit 1; }
+          test "$APP" = "$JS" || { echo "appVersion (index.js) ne correspond pas à data/appversion"; exit 1; }
+
   littlefs:
     name: LittleFS
+    needs: [check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,8 +82,8 @@ jobs:
         run: |
           APP=$(tr -d '[:space:]' < data/appversion)
           rm -rf build/data && mkdir -p build && cp -r data build/data
-          sed -i -E "s/\?v=[0-9A-Za-z.]+/?v=$APP/g" build/data/index.html
-          sed -i -E "s/appVersion = 'v[0-9A-Za-z.]+'/appVersion = 'v$APP'/" build/data/index.js
+          sed -i -E "s/\?v=[0-9A-Za-z.-]+/?v=$APP/g" build/data/index.html
+          sed -i -E "s/appVersion = 'v[0-9A-Za-z.-]+'/appVersion = 'v$APP'/" build/data/index.js
           for f in build/data/index.js build/data/index.html build/data/main.css build/data/widgets.css build/data/icons.css build/data/icon.svg; do gzip -9 -k -n "$f"; done
           ls -la build/data
 
