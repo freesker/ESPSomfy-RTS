@@ -46,10 +46,13 @@ jobs:
       - name: Analyse statique (cppcheck, erreurs)
         # Bloquant : seules les erreurs (déréférencement nul, dépassement de tampon...) font échouer le job.
         # --language=c++ : sans lui les .h sont lus comme du C et chaque « class » lève une erreur de syntaxe.
+        # -DPROGMEM= etc. : les attributs Arduino/ESP-IDF ne sont pas visibles (en-têtes du core absents) ;
+        # depuis cppcheck 2.19 (ubuntu-latest = 26.04) une macro inconnue est une erreur unknownMacro.
         run: |
           cppcheck --inline-suppr --std=c++17 --language=c++ \
             --suppress=missingInclude --suppress=missingIncludeSystem \
             --error-exitcode=1 -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 \
+            -DPROGMEM= -DIRAM_ATTR= -DICACHE_RAM_ATTR= \
             --quiet ./*.cpp ./*.h ./SomfyController.ino
 
       - name: Analyse statique (cppcheck, avertissements)
@@ -59,6 +62,7 @@ jobs:
           cppcheck --enable=warning,performance,portability --inline-suppr --std=c++17 --language=c++ \
             --suppress=missingInclude --suppress=missingIncludeSystem --suppress=unusedFunction \
             --suppress=duplInheritedMember -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 \
+            -DPROGMEM= -DIRAM_ATTR= -DICACHE_RAM_ATTR= \
             --quiet --template='{file}:{line}: {severity} [{id}] {message}' \
             ./*.cpp ./*.h ./SomfyController.ino 2> cppcheck.txt
           cat cppcheck.txt
