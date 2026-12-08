@@ -1232,6 +1232,12 @@ void Web::begin() {
   server.on("/loginContext", []() { webServer.handleLoginContext(server); });
   server.on("/getReleases", []() {
     if(!webServer.isAuthenticated(server, true)) return;
+    // Pendant un téléchargement, webServer.loop() est rappelé depuis GitOTA : une seconde session TLS
+    // et 8 Ko de JSON s'ajouteraient à ceux de la mise à jour en cours.
+    if(git.status != GIT_STATUS_READY) {
+      sendError(server, 409, "An update is already in progress");
+      return;
+    }
     GitRepo *repo = new GitRepo();
     if(!repo) {
       sendError(server, 500, "Out of memory");
