@@ -548,22 +548,24 @@ const char *GitUpdater::firmwareFileName() {
 }
 void GitUpdater::setFirmwareFile() { strcpy(this->currentFile, GitUpdater::firmwareFileName()); }
 // Retrouve dans les releases publiées les empreintes SHA-256 des deux images d'une version.
+// Retourne false si la liste des releases n'a pas pu être lue (réseau, limite de l'API GitHub) : les
+// empreintes attendues sont alors inconnues. Une release absente de la liste ou publiée sans empreinte
+// (antérieure à leur publication par GitHub) laisse des digests vides.
 bool GitUpdater::findReleaseDigests(const char *name, char *fwDigest, char *fsDigest) {
   fwDigest[0] = fsDigest[0] = '\0';
   GitRepo *repo = new GitRepo();
   if(!repo) return false;
-  bool found = false;
-  if(repo->getReleases(GIT_MAX_RELEASES) == 0) {
+  bool ok = repo->getReleases(GIT_MAX_RELEASES) == 0;
+  if(ok) {
     for(uint8_t i = 0; i < GIT_MAX_RELEASES; i++) {
       if(repo->releases[i].id == 0 || strcmp(repo->releases[i].version.name, name) != 0) continue;
       strlcpy(fwDigest, repo->releases[i].fwDigest, 65);
       strlcpy(fsDigest, repo->releases[i].fsDigest, 65);
-      found = true;
       break;
     }
   }
   delete repo;
-  return found;
+  return ok;
 }
 
 bool GitUpdater::beginUpdate(const char *version) {
@@ -573,13 +575,14 @@ bool GitUpdater::beginUpdate(const char *version) {
   
   strcpy(this->targetRelease, version);
   this->emitUpdateCheck();
-  if(strcmp(version, "Main") != 0 && strlen(this->targetFwDigest) != 64) this->findReleaseDigests(version, this->targetFwDigest, this->targetFsDigest);
   this->setFirmwareFile();
   this->partition = U_FLASH;
   this->lockFS = this->cancelled = false;
-  this->error = 0;
+  // Empreintes inconnues faute d'avoir pu lire les releases : l'image n'est pas installée sans contrôle.
+  this->error = strcmp(version, "Main") != 0 && strlen(this->targetFwDigest) != 64 &&
+    !this->findReleaseDigests(version, this->targetFwDigest, this->targetFsDigest) ? ERR_DIGEST : 0;
   strlcpy(this->expectedDigest, this->targetFwDigest, sizeof(this->expectedDigest));
-  this->error = this->downloadFile();
+  if(this->error == 0) this->error = this->downloadFile();
   if(this->error == 0 && !this->cancelled) {
     somfy.commit();
     strcpy(this->currentFile, "SomfyController.littlefs.bin");
@@ -612,7 +615,14 @@ bool GitUpdater::recoverFilesystem() {
   sprintf(this->baseUrl, "https://github.com/rstrouse/ESPSomfy-RTS/releases/download/%s/", settings.fwVersion.name);
   strcpy(this->currentFile, "SomfyController.littlefs.bin");
   this->status = GIT_UPDATING;
-  this->findReleaseDigests(settings.fwVersion.name, this->targetFwDigest, this->targetFsDigest);
+  // Empreinte inconnue faute d'avoir pu lire les releases : rien n'est écrasé, l'erreur est signalée.
+  if(!this->findReleaseDigests(settings.fwVersion.name, this->targetFwDigest, this->targetFsDigest)) {
+    this->error = ERR_DIGEST;
+    this->status = GIT_UPDATE_COMPLETE;
+    this->emitUpdateCheck();
+    this->status = GIT_STATUS_READY;
+    return false;
+  }
   strlcpy(this->expectedDigest, this->targetFsDigest, sizeof(this->expectedDigest));
   this->partition = U_SPIFFS;
   this->lockFS = true;
