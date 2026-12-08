@@ -439,8 +439,9 @@ bool Network::connectWired() {
   else
     LOG_ILN("Connecting to Wired Ethernet");
   // ETH.begin() fuit de la mémoire à chaque appel : après un échec on attend 30 s avant de réessayer
-  // au lieu de le rappeler à chaque itération de loop().
-  if(!this->ethStarted && this->ethRetryAt != 0 && !reached(this->ethRetryAt)) return false;
+  // au lieu de le rappeler à chaque itération de loop(). On mesure le temps écoulé depuis l'échec
+  // plutôt qu'une échéance : une échéance périmée testée par reached() bloquerait ~24,8 jours.
+  if(!this->ethStarted && this->ethFailedAt != 0 && !elapsed(this->ethFailedAt, 30000)) return false;
   this->_connecting = true;
   this->connTarget = conn_types_t::ethernet;
   this->connType = conn_types_t::unset;
@@ -458,7 +459,7 @@ bool Network::connectWired() {
       LOG_ELN("Ethernet Begin failed");
       this->ethStarted = false;
       this->connectStart = millis();
-      this->ethRetryAt = millis() + 30000;
+      this->ethFailedAt = millis() | 1; // jamais 0, qui signifie « aucun échec »
       if(settings.connType == conn_types_t::ethernetpref) {
         this->wifiFallback = true;
         return connectWiFi();

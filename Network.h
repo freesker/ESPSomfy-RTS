@@ -19,7 +19,7 @@ class Network {
   public:
     unsigned long lastWifiScan = 0;
     unsigned long apClientSince = 0;
-    uint32_t ethRetryAt = 0;
+    uint32_t ethFailedAt = 0; // millis() du dernier échec de ETH.begin(), 0 si aucun
     uint32_t ssdpFailedAt = 0;
     bool ssdpFailed = false;
     // Posés par le gestionnaire d'événements Wi-Fi (tâche système), consommés par loop().
