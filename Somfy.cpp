@@ -4585,7 +4585,9 @@ void Transceiver::disableReceive(void) {
   rxmode = 0;
   if(interruptPin > 0) detachInterrupt(interruptPin); 
   interruptPin = 0;
-  
+  // Une trame interrompue (émission en pleine réception) laissait cpt_synchro_hw non nul jusqu'au
+  // front suivant, ce qui bloquait la file d'émission des répéteurs sur un canal silencieux.
+  somfy_rx.clear();
 }
 void Transceiver::toJSON(JsonResponse& json) {
     json.beginObject("config");
