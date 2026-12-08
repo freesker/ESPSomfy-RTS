@@ -36,64 +36,30 @@ time_t Timestamp::mkUTCTime(struct tm *dt) {
   time_t tsLocalOffset = tsLocal - tsBadUTC;
   return tsBadLocal + tsLocalOffset;
 }
+// Lit le prochain champ numérique de buff à partir de i, jusqu'au premier séparateur de seps (consommé).
+// Au-delà de 4 chiffres les suivants sont ignorés : le tampon reste terminé et le séparateur est atteint.
+static int parseTimeField(const char *buff, size_t len, size_t &i, const char *seps) {
+  char num[5] = {0};
+  uint8_t j = 0;
+  while(i < len) {
+    char ch = buff[i++];
+    if(strchr(seps, ch)) break;
+    if(isdigit(ch) && j < sizeof(num) - 1) num[j++] = ch;
+  }
+  return atoi(num);
+}
 time_t Timestamp::parseUTCTime(const char *buff) {
   struct tm dt;
-  dt.tm_hour = 0;
-  dt.tm_mday = 0;
-  dt.tm_mon = 0;
-  dt.tm_year = 0;
   dt.tm_wday = 0;
   dt.tm_yday = 0;
   dt.tm_isdst = false;
-  char num[5];
-  uint8_t i = 0;
-  memset(num, 0x00, sizeof(num));
-  for(uint8_t j = 0; j < 5 && i < strlen(buff);) {
-    char ch = buff[i++];
-    if(ch == '-') break;
-    if(!isdigit(ch)) continue;
-    else num[j++] = ch;
-  }
-  dt.tm_year = atoi(num)-1900;
-  memset(num, 0x00, sizeof(num));
-  for(uint8_t j = 0; j < 5 && i < strlen(buff);) {
-    char ch = buff[i++];
-    if(ch == '-') break;
-    if(!isdigit(ch)) continue;
-    else num[j++] = ch;
-  }
-  dt.tm_mon = atoi(num)-1;  
-  memset(num, 0x00, sizeof(num));
-  for(uint8_t j = 0; j < 5 && i < strlen(buff);) {
-    char ch = buff[i++];
-    if(ch == '-' || ch == 'T' || ch == 't') break;
-    if(!isdigit(ch)) continue;
-    else num[j++] = ch;
-  }
-  dt.tm_mday = atoi(num);
-  memset(num, 0x00, sizeof(num));
-  for(uint8_t j = 0; j < 5 && i < strlen(buff);) {
-    char ch = buff[i++];
-    if(ch == '-' || ch == ':') break;
-    if(!isdigit(ch)) continue;
-    else num[j++] = ch;
-  }
-  dt.tm_hour = atoi(num);
-  memset(num, 0x00, sizeof(num));
-  for(uint8_t j = 0; j < 5 && i < strlen(buff);) {
-    char ch = buff[i++];
-    if(ch == '-' || ch == ':') break;
-    if(!isdigit(ch)) continue;
-    else num[j++] = ch;
-  }
-  dt.tm_min = atoi(num);
-  for(uint8_t j = 0; j < 5 && i < strlen(buff);) {
-    char ch = buff[i++];
-    if(ch == '-' || ch == ':' || ch == 'Z') break;
-    if(!isdigit(ch)) continue;
-    else num[j++] = ch;
-  }
-  dt.tm_sec = atoi(num);
+  size_t i = 0, len = strlen(buff);
+  dt.tm_year = parseTimeField(buff, len, i, "-") - 1900;
+  dt.tm_mon = parseTimeField(buff, len, i, "-") - 1;
+  dt.tm_mday = parseTimeField(buff, len, i, "-Tt");
+  dt.tm_hour = parseTimeField(buff, len, i, "-:");
+  dt.tm_min = parseTimeField(buff, len, i, "-:");
+  dt.tm_sec = parseTimeField(buff, len, i, "-:Z");
   //LOG_DF("Y:%d M:%d D:%d H:%d M:%d S:%d\n", dt.tm_year, dt.tm_mon, dt.tm_mday, dt.tm_hour, dt.tm_min, dt.tm_sec);
   return Timestamp::mkUTCTime(&dt);
 }
