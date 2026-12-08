@@ -3021,6 +3021,19 @@ bool SomfyShade::usesPin(uint8_t pin) {
   }
   return false;
 }
+// Champs radio reçus en JSON : seules les trames de 56 ou 80 bits (0 = valeur du transceiver) et les
+// protocoles connus sont acceptés. Une autre longueur ferait lire sendFrame hors du tampon de 10 octets.
+static bool validRadioJSON(JsonObject &obj) {
+  if(obj.containsKey("bitLength")) {
+    const uint8_t bits = obj["bitLength"].as<uint8_t>();
+    if(bits != 0 && bits != 56 && bits != 80) return false;
+  }
+  if(obj.containsKey("proto")) {
+    const uint8_t proto = obj["proto"].as<uint8_t>();
+    if(proto > static_cast<uint8_t>(radio_proto::RTV) && proto != static_cast<uint8_t>(radio_proto::GP_Relay) && proto != static_cast<uint8_t>(radio_proto::GP_Remote)) return false;
+  }
+  return true;
+}
 int8_t SomfyShade::validateJSON(JsonObject &obj) {
   int8_t ret = 0;
   shade_types type = this->shadeType;
@@ -3053,6 +3066,9 @@ int8_t SomfyShade::validateJSON(JsonObject &obj) {
       type = static_cast<shade_types>(obj["shadeType"].as<uint8_t>());
     }
   }
+  if(!validRadioJSON(obj) || type > shade_types::rgate1 ||
+    (obj.containsKey("tiltType") && !obj["tiltType"].is<const char *>() && obj["tiltType"].as<uint8_t>() > static_cast<uint8_t>(tilt_types::euromode)))
+    return -14;
   if(obj.containsKey("proto") || this->proto == radio_proto::GP_Relay || this->proto == radio_proto::GP_Remote) {
     radio_proto proto = obj.containsKey("proto") ? static_cast<radio_proto>(obj["proto"].as<uint8_t>()) : this->proto;
     if(proto == radio_proto::GP_Relay || proto == radio_proto::GP_Remote) {
@@ -3334,6 +3350,7 @@ void SomfyRoom::toJSON(JsonResponse &json) {
 }
 
 bool SomfyGroup::fromJSON(JsonObject &obj) {
+  if(!validRadioJSON(obj)) return false;
   if(obj["name"].is<const char*>()) sanitizeName(this->name, obj["name"].as<const char*>(), sizeof(this->name));
   if(obj.containsKey("roomId")) this->roomId = obj["roomId"];
   if(obj.containsKey("remoteAddress")) this->setRemoteAddress(obj["remoteAddress"]);
@@ -4207,6 +4224,7 @@ void Transceiver::sendFrame(byte *frame, uint8_t sync, uint8_t bitLength) {
   // Payload starting with the most significant bit.  The frame is always supplied in 80 bits
   // but if the protocol is calling for 56 bits it will only send 56 bits of the frame.
   uint8_t last_bit = 0;
+  if(bitLength > 80) bitLength = 80; // Le tampon de trame fait 10 octets.
   for (byte i = 0; i < bitLength; i++) {
     if (((frame[i / 8] >> (7 - (i % 8))) & 1) == 1) {
       gpio_set_level(pin, 0);

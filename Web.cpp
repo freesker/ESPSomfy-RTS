@@ -828,7 +828,7 @@ void Web::handleGroup(WebServer &server) {
         if (obj.containsKey("groupId")) {
           SomfyGroup* group = somfy.getGroupById(obj["groupId"]);
           if (group) {
-            group->fromJSON(obj);
+            if(!group->fromJSON(obj)) { sendError(server, 400, "Invalid group data."); return; }
             group->save();
             JsonResponse resp;
             resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -1586,7 +1586,7 @@ void Web::begin() {
           if (obj.containsKey("groupId")) {
             SomfyGroup* group = somfy.getGroupById(obj["groupId"]);
             if (group) {
-              group->fromJSON(obj);
+              if(!group->fromJSON(obj)) { sendError(server, 400, "Invalid group data."); return; }
               group->save();
               JsonResponse resp;
               resp.beginResponse(&server, g_content, sizeof(g_content));
