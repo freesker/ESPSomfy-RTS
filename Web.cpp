@@ -45,7 +45,10 @@ void Web::startup() {
   LOG_DLN("Launching web server...");
 }
 void Web::loop() {
+  // Chaque serveur peut attendre jusqu'à HTTP_MAX_POST_WAIT (5 s) un client lent : sans remise à zéro
+  // entre les deux, leurs attentes cumulées dépassaient le watchdog de 7 s.
   server.handleClient();
+  esp_task_wdt_reset();
   apiServer.handleClient();
   yield();
 }
