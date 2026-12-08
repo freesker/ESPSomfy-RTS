@@ -7,6 +7,7 @@
 #include "ConfigSettings.h"
 #include "Utils.h"
 #include "esp_chip_info.h"
+#include <bootloader_random.h>
 
 Preferences pref;
 
@@ -562,12 +563,21 @@ bool SecuritySettings::save() {
 }
 // Le jeton d'API est un HMAC dont la clé doit rester inconnue des clients : un secret de 256 bits
 // tiré au premier démarrage et conservé en NVS, jamais dérivé d'une valeur publique comme le serverId.
+// Les secrets sont tirés dans settings.begin(), avant le démarrage du Wi-Fi : sans la radio, esp_random()
+// n'est un vrai générateur aléatoire que si la source d'entropie du bootloader (bruit de l'ADC SAR) est
+// activée le temps du tirage. Avec le Wi-Fi démarré elle est inutile (et ne doit pas être activée).
+static void fillRandom(uint32_t *buf, size_t count) {
+  const bool rfOff = WiFi.getMode() == WIFI_MODE_NULL;
+  if(rfOff) bootloader_random_enable();
+  esp_fill_random(buf, count * sizeof(uint32_t));
+  if(rfOff) bootloader_random_disable();
+}
 void SecuritySettings::ensureSecret() {
   if(strlen(this->secret) == 64) return;
-  for(uint8_t i = 0; i < 8; i++) {
-    uint32_t r = esp_random();
-    snprintf(&this->secret[i * 8], 9, "%08lx", (unsigned long)r);
-  }
+  uint32_t r[8];
+  fillRandom(r, 8);
+  for(uint8_t i = 0; i < 8; i++)
+    snprintf(&this->secret[i * 8], 9, "%08lx", (unsigned long)r[i]);
   this->secret[64] = '\0';
   pref.begin("SEC");
   pref.putString("secret", this->secret);
@@ -663,7 +673,9 @@ bool WifiSettings::load() {
 void WifiSettings::ensureApPassphrase() {
   if(strlen(this->apPassphrase) >= 8) return;
   static const char alphabet[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  for(uint8_t i = 0; i < 12; i++) this->apPassphrase[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
+  uint32_t r[12];
+  fillRandom(r, 12);
+  for(uint8_t i = 0; i < 12; i++) this->apPassphrase[i] = alphabet[r[i] % (sizeof(alphabet) - 1)];
   this->apPassphrase[12] = '\0';
   pref.begin("WIFI");
   pref.putString("apPass", this->apPassphrase);
