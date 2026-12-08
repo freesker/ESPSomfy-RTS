@@ -240,6 +240,7 @@ jobs:
           upload_url: ${{ steps.get_release.outputs.upload_url }}
           asset_name: ${{ matrix.fwname }}
           asset_path: build${{ matrix.name }}/SomfyController.ino.bin
+          overwrite: true
 
       - name: Firmware checksum ${{ matrix.name }}
         # Même contrainte : pas de « ino.esp32*.bin » dans le nom, sinon la carte est comptée deux fois.
