@@ -1597,6 +1597,9 @@ void SomfyGroup::unpublish(uint8_t id) {
     SomfyGroup::unpublish(id, "flags");
     SomfyGroup::unpublish(id, "sunSensor");
     SomfyGroup::unpublish(id, "flipCommands");
+    SomfyGroup::unpublish(id, "sunFlag");
+    SomfyGroup::unpublish(id, "sunny");
+    SomfyGroup::unpublish(id, "windy");
   }
 }
 void SomfyGroup::unpublish(uint8_t id, const char *topic) {
