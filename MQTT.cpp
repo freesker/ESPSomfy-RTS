@@ -265,6 +265,8 @@ bool MQTTClass::connect() {
 bool MQTTClass::disconnect() {
   if(mqttClient.connected()) {
     for(const char *topic : kCommandTopics) this->unsubscribe(topic);
+    // Un DISCONNECT propre annule le Last Will : sans ce message, le « online » retenu restait affiché.
+    this->publish("status", "offline", true);
     mqttClient.disconnect();
   }
   return true;
