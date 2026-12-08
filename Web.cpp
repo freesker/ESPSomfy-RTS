@@ -2564,7 +2564,7 @@ void Web::begin() {
           if(settings.checkForUpdate != checkForUpdate) git.emitUpdateCheck();
           if(obj.containsKey("hostname")) net.updateHostname();
         }
-        if (obj.containsKey("ntpServer") || obj.containsKey("ntpServer")) {
+        if (obj.containsKey("ntpServer") || obj.containsKey("posixZone")) {
           settings.NTP.fromJSON(obj);
           settings.NTP.save();
         }
