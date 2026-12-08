@@ -2686,7 +2686,7 @@ void Web::begin() {
       LOG_I(F("HTTP Method: "));
       LOG_ILN(server.method());
       if (method == HTTP_POST || method == HTTP_PUT) {
-        mqtt.disconnect();
+        mqtt.reset();
         settings.MQTT.fromJSON(obj);
         settings.MQTT.save();
         JsonResponse resp;

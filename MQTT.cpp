@@ -30,10 +30,12 @@ bool MQTTClass::end() {
   this->disconnect();
   return true;
 }
+// Nouveaux réglages : déconnexion et délai de reconnexion remis au minimum, loop() reconnecte aussitôt
+// au lieu d'attendre la fin d'un délai croissant (jusqu'à 5 min) hérité des échecs précédents.
 void MQTTClass::reset() {
   this->disconnect();
   this->lastConnect = 0;
-  this->connect();
+  this->reconnectDelay = MQTT_RECONNECT_MIN_MS;
 }
 bool MQTTClass::loop() {
   if(settings.MQTT.enabled && !rebootDelay.reboot && !this->suspended && !mqttClient.connected()) {
