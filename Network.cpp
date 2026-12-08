@@ -111,10 +111,13 @@ void Network::loop() {
   conn_types_t ctype = this->preferredConnType();
   this->connect(ctype); // Connection timeout handled in connect function as well as the opening of the Soft AP if needed.
   if(this->connecting()) return; // If we are currently attempting to connect to something then we need to bail here.
+  // Un balayage gêne le client attaché au point d'accès de secours : il n'est permis qu'une fois par
+  // AP_CLIENT_RETRY_INTERVAL (apClientStuck), sinon il était annulé puis relancé à chaque passage.
+  const bool apBusy = this->softAPOpened && WiFi.softAPgetStationNum() != 0 && !this->apClientStuck();
   if(_apScanning) {
     if(settings.WIFI.hidden ||                                    // This user has elected to use a hidden AP.
       (this->connected() && !settings.WIFI.roaming) ||            // We are already connected and should not be roaming.
-      (this->softAPOpened && WiFi.softAPgetStationNum() != 0 && !this->apClientStuck()) ||  // The Soft AP is open and a user is connected.
+      apBusy ||                                                   // The Soft AP is open and a user is connected.
       (ctype != conn_types_t::wifi)) {                            // The Ethernet link is up so we should ignore this scan.
       LOG_DLN("Cancelling WiFi STA Scan...");
       _apScanning = false;
@@ -138,6 +141,7 @@ void Network::loop() {
           }
         }
         _apScanning = false;
+        if(this->apClientSince != 0) this->apClientSince = millis(); // Prochaine tentative dans un intervalle.
       }
     }
   }
@@ -149,7 +153,7 @@ void Network::loop() {
       // going to continuously scan when there is no connection and our preferred connection is wifi.
       if(ctype == conn_types_t::wifi) {
         // Scan for an AP but only if we are not already scanning.
-        if(!_apScanning && WiFi.scanNetworks(true, false, true, 300, 0, settings.WIFI.ssid) == -1) {
+        if(!_apScanning && !apBusy && WiFi.scanNetworks(true, false, true, 300, 0, settings.WIFI.ssid) == -1) {
           _apScanning = true;
         }
       }
@@ -475,25 +479,27 @@ void Network::updateHostname() {
   }
 }
 // Un client attaché au point d'accès de secours bloquait indéfiniment le retour sur le réseau
-// configuré : après AP_CLIENT_RETRY_INTERVAL on tente quand même la connexion.
+// configuré : après AP_CLIENT_RETRY_INTERVAL on tente quand même la connexion. L'état reste vrai le
+// temps d'un balayage complet ; la fin du balayage ou la tentative de connexion relance l'intervalle.
 bool Network::apClientStuck() {
   if(!this->softAPOpened || WiFi.softAPgetStationNum() == 0) {
     this->apClientSince = 0;
     return false;
   }
   if(this->apClientSince == 0) this->apClientSince = millis();
-  if(millis() - this->apClientSince < AP_CLIENT_RETRY_INTERVAL) return false;
-  this->apClientSince = millis();
-  return true;
+  return millis() - this->apClientSince >= AP_CLIENT_RETRY_INTERVAL;
 }
 bool Network::connectWiFi(const uint8_t *bssid, const int32_t channel) {
-  if(this->softAPOpened && WiFi.softAPgetStationNum() > 0 && !this->apClientStuck()) {
-    // There is a client connected to the soft AP.  We do not want to close out the connection.  While both the
-    // Soft AP and a wifi connection can coexist on ESP32 the performance is abysmal.
-    WiFi.disconnect(false);
-    this->_connecting = false;
-    this->connType = conn_types_t::unset;
-    return true;
+  if(this->softAPOpened && WiFi.softAPgetStationNum() > 0) {
+    if(!this->apClientStuck()) {
+      // There is a client connected to the soft AP.  We do not want to close out the connection.  While both the
+      // Soft AP and a wifi connection can coexist on ESP32 the performance is abysmal.
+      WiFi.disconnect(false);
+      this->_connecting = false;
+      this->connType = conn_types_t::unset;
+      return true;
+    }
+    this->apClientSince = millis(); // Tentative en cours : la suivante dans AP_CLIENT_RETRY_INTERVAL.
   }
   WiFi.setSleep(false);
   if(!settings.IP.dhcp) {
