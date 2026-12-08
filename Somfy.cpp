@@ -3645,10 +3645,16 @@ uint32_t SomfyShadeController::getNextRemoteAddress(uint8_t id) {
   i = 0;
   return address;
 }
-SomfyShade *SomfyShadeController::addShade(JsonObject &obj) {
+SomfyShade *SomfyShadeController::addShade(JsonObject &obj, int8_t *err) {
   SomfyShade *shade = this->addShade();
   if(shade) {
-    shade->fromJSON(obj);
+    // Données refusées par validateJSON : on libère l'emplacement plutôt que d'enregistrer un volet vide.
+    const int8_t ret = shade->fromJSON(obj);
+    if(err) *err = ret;
+    if(ret != 0) {
+      shade->clear();
+      return nullptr;
+    }
     shade->save();
     shade->emitState("shadeAdded");
   }
@@ -3728,7 +3734,10 @@ SomfyRoom *SomfyShadeController::addRoom() {
 SomfyGroup *SomfyShadeController::addGroup(JsonObject &obj) {
   SomfyGroup *group = this->addGroup();
   if(group) {
-    group->fromJSON(obj);
+    if(!group->fromJSON(obj)) {
+      group->clear();
+      return nullptr;
+    }
     group->save();
     group->emitState("groupAdded");
   }

@@ -1386,9 +1386,15 @@ void Web::begin() {
         }
         else {
           LOG_DLN("Adding shade");
-          shade = somfy.addShade(obj);
+          int8_t code = 0;
+          shade = somfy.addShade(obj, &code);
           if (!shade) {
-            sendError(server, 500, "Error adding shade.");
+            if(code != 0) {
+              // Même réponse que /saveShade, pour que l'interface affiche le motif du refus.
+              snprintf(g_content, sizeof(g_content), "{\"status\":\"DATA\",\"desc\":\"Data Error.\", \"code\":%d}", code);
+              server.send(500, _encoding_json, g_content);
+            }
+            else sendError(server, 500, "Error adding shade.");
             return;
           }
         }

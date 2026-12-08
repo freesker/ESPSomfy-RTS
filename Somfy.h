@@ -543,7 +543,7 @@ class SomfyShadeController {
     SomfyRoom *addRoom();
     SomfyRoom *addRoom(JsonObject &obj);
     SomfyShade *addShade();
-    SomfyShade *addShade(JsonObject &obj);
+    SomfyShade *addShade(JsonObject &obj, int8_t *err = nullptr);
     SomfyGroup *addGroup();
     SomfyGroup *addGroup(JsonObject &obj);
     bool deleteRoom(uint8_t roomId);
