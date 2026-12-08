@@ -966,8 +966,9 @@ void Web::handleSetPositions(WebServer &server) {
   if(shadeId != 255) {
     SomfyShade *shade = somfy.getShadeById(shadeId);
     if(shade) {
-      if(pos >= 0) shade->target = shade->currentPos = pos;
-      if(tiltPos >= 0 && shade->tiltType != tilt_types::none) shade->tiltTarget = shade->currentTiltPos = tiltPos;
+      // Positions dans le repère affiché (inversé pour un volet flipPosition), comme les autres routes.
+      if(pos >= 0) shade->target = shade->currentPos = shade->transformPosition(pos);
+      if(tiltPos >= 0 && shade->tiltType != tilt_types::none) shade->tiltTarget = shade->currentTiltPos = shade->transformPosition(tiltPos);
       shade->emitState();
       JsonResponse resp;
       resp.beginResponse(&server, g_content, sizeof(g_content));
