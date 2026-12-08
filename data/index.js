@@ -2032,7 +2032,9 @@ class Somfy {
     }
     procFrequencyScan(scan) {
         //console.log(scan);
-        let div = this.scanFrequency();
+        // L'événement est diffusé à tous les clients : seul celui qui a ouvert la fenêtre de scan l'affiche.
+        let div = document.getElementById('divScanFrequency');
+        if (!div) return;
         let spanTestFreq = document.getElementById('spanTestFreq');
         let spanTestRSSI = document.getElementById('spanTestRSSI');
         let spanBestFreq = document.getElementById('spanBestFreq');
