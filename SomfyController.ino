@@ -101,11 +101,14 @@ void loop() {
   if(millis() - timing > 100) LOG_IF("Timing Somfy: %ldms\n", millis() - timing);
   timing = millis();
   esp_task_wdt_reset();
+  if(!rebootDelay.reboot && net.connected() && !net.softAPOpened) {
+    git.loop();
+    esp_task_wdt_reset();
+  }
+  // Une récupération acceptée n'est lancée que par git.loop() : si la connexion tombe ou que le point
+  // d'accès de secours s'ouvre avant, elle est abandonnée plutôt qu'exécutée au retour du réseau.
+  else if(git.status == GIT_AWAITING_RECOVERY) git.status = GIT_STATUS_READY;
   if(net.connected() || net.softAPOpened) {
-    if(!rebootDelay.reboot && net.connected() && !net.softAPOpened) {
-      git.loop();
-      esp_task_wdt_reset();
-    }
     webServer.loop();
     esp_task_wdt_reset();
     if(millis() - timing > 100) LOG_IF("Timing WebServer: %ldms\n", millis() - timing);

@@ -1289,6 +1289,8 @@ void Web::begin() {
       // Hors mise à jour en attente ou en cours, il n'y a rien à annuler : l'état reste inchangé.
       const bool active = git.status == GIT_AWAITING_UPDATE || git.status == GIT_UPDATING;
       if(active) git.status = GIT_UPDATE_CANCELLING;
+      // Récupération acceptée mais pas encore commencée : rien à interrompre, l'updater revient au repos.
+      else if(git.status == GIT_AWAITING_RECOVERY) git.status = GIT_STATUS_READY;
       JsonResponse resp;
       resp.beginResponse(&server, g_content, sizeof(g_content));
       resp.beginObject();
