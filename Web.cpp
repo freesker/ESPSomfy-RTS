@@ -198,6 +198,14 @@ bool Web::beginFlashUpload(WebServer &server, int partition) {
   this->beginUploadDigest();
   return true;
 }
+// Échec ou abandon d'un flashage : seul le succès redémarre l'appareil, la radio et MQTT arrêtés par
+// beginFlashUpload repartent donc ici. Les morceaux suivants de l'upload sont ignorés.
+void Web::abortFlashUpload() {
+  Update.abort();
+  this->uploadAuthorized = false;
+  if(somfy.transceiver.config.radioInit) somfy.transceiver.enableReceive();
+  mqtt.begin();
+}
 void Web::handleLogin(WebServer &server) {
     StaticJsonDocument<256> doc;
     JsonObject obj = doc.to<JsonObject>();
@@ -2156,25 +2164,26 @@ void Web::begin() {
       }
       else if(upload.status == UPLOAD_FILE_ABORTED) {
         LOG_EF("Upload of %s aborted\n", upload.filename.c_str());
-        Update.abort();
+        webServer.abortFlashUpload();
       }
       else if (upload.status == UPLOAD_FILE_WRITE) {
         /* flashing firmware to ESP*/
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
           Update.printError(Serial);
           LOG_EF("Upload of %s aborted invalid size %d\n", upload.filename.c_str(), upload.currentSize);
-          Update.abort();
+          webServer.abortFlashUpload();
         }
         else webServer.updateUploadDigest(upload.buf, upload.currentSize);
       }
       else if (upload.status == UPLOAD_FILE_END) {
-        if(!webServer.verifyUploadDigest(server)) Update.abort();
+        if(!webServer.verifyUploadDigest(server)) webServer.abortFlashUpload();
         else if (Update.end(true)) { //true to set the size to the current progress
           LOG_IF("Update Success: %u\nRebooting...\n", upload.totalSize);
           webServer.uploadSuccess = true;
         }
         else {
           Update.printError(Serial);
+          webServer.abortFlashUpload();
         }
       }
       esp_task_wdt_reset();
@@ -2241,7 +2250,7 @@ void Web::begin() {
       }
       else if(upload.status == UPLOAD_FILE_ABORTED) {
         LOG_EF("Upload of %s aborted\n", upload.filename.c_str());
-        Update.abort();
+        webServer.abortFlashUpload();
         somfy.commit();
       }
       else if (upload.status == UPLOAD_FILE_WRITE) {
@@ -2249,13 +2258,14 @@ void Web::begin() {
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
           Update.printError(Serial);
           LOG_EF("Upload of %s aborted invalid size %d\n", upload.filename.c_str(), upload.currentSize);
-          Update.abort();
+          webServer.abortFlashUpload();
+          somfy.commit();
         }
         else webServer.updateUploadDigest(upload.buf, upload.currentSize);
       }
       else if (upload.status == UPLOAD_FILE_END) {
         if(!webServer.verifyUploadDigest(server)) {
-          Update.abort();
+          webServer.abortFlashUpload();
           somfy.commit();
         }
         else if (Update.end(true)) { //true to set the size to the current progress
@@ -2264,8 +2274,9 @@ void Web::begin() {
           somfy.commit();
         }
         else {
-          somfy.commit();
           Update.printError(Serial);
+          webServer.abortFlashUpload();
+          somfy.commit();
         }
       }
       esp_task_wdt_reset();

@@ -13,6 +13,7 @@ class Web {
     void updateUploadDigest(const uint8_t *buf, size_t len);
     bool verifyUploadDigest(WebServer &server);
     bool beginFlashUpload(WebServer &server, int partition);
+    void abortFlashUpload();
     void sendCacheHeaders(uint32_t seconds=604800);
     void startup();
     void handleLogin(WebServer &server);
