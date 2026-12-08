@@ -170,6 +170,7 @@ class MQTTSettings: BaseSettings {
     void toJSON(JsonResponse &json);
     bool fromJSON(JsonObject &obj);
 };
+bool validHostname(const char *name);
 class ConfigSettings: BaseSettings {
   public:
     static void printAvailHeap();

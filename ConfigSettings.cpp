@@ -244,9 +244,22 @@ void ConfigSettings::toJSON(JsonResponse &json) {
 }
 
 bool ConfigSettings::requiresAuth() { return this->Security.type != security_types::None; }
+// Nom d'hôte DNS (RFC 952/1123) : il sert au DHCP, à mDNS, au SSID du point d'accès et au friendlyName
+// de upnp.xml (imprimé sans échappement). Lettres, chiffres et tirets, 1 à 31 caractères, sans tiret
+// en tête ni en fin.
+bool validHostname(const char *name) {
+  size_t len = name ? strlen(name) : 0;
+  if(len == 0 || len >= sizeof(ConfigSettings::hostname) || name[0] == '-' || name[len - 1] == '-') return false;
+  for(size_t i = 0; i < len; i++)
+    if(!isalnum((unsigned char)name[i]) && name[i] != '-') return false;
+  return true;
+}
 bool ConfigSettings::fromJSON(JsonObject &obj) {
+    if(obj.containsKey("hostname")) {
+      if(!validHostname(obj["hostname"].as<const char*>())) return false;
+      strlcpy(this->hostname, obj["hostname"].as<const char*>(), sizeof(this->hostname));
+    }
     if(obj.containsKey("ssdpBroadcast")) this->ssdpBroadcast = obj["ssdpBroadcast"];
-    if(obj.containsKey("hostname")) this->parseValueString(obj, "hostname", this->hostname, sizeof(this->hostname));
     if(obj.containsKey("connType")) this->connType = static_cast<conn_types_t>(obj["connType"].as<uint8_t>());
     if(obj.containsKey("checkForUpdate")) this->checkForUpdate = obj["checkForUpdate"];
     return true;

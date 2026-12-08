@@ -714,7 +714,9 @@ bool ShadeConfigFile::readSettingsRecord() {
     LOG_DLN("Reading settings from file...");
     char ver[24];
     this->readVarString(ver, sizeof(ver));
-    this->readVarString(settings.hostname, sizeof(settings.hostname));
+    char host[sizeof(settings.hostname)];
+    this->readVarString(host, sizeof(host));
+    if(validHostname(host)) strcpy(settings.hostname, host);
     this->readVarString(settings.NTP.ntpServer, sizeof(settings.NTP.ntpServer));
     this->readVarString(settings.NTP.posixZone, sizeof(settings.NTP.posixZone));
     settings.ssdpBroadcast = this->readBool(false);

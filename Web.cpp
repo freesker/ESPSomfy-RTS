@@ -2481,7 +2481,10 @@ void Web::begin() {
         // Parse out all the inputs.
         if (obj.containsKey("hostname") || obj.containsKey("ssdpBroadcast") || obj.containsKey("checkForUpdate")) {
           bool checkForUpdate = settings.checkForUpdate;
-          settings.fromJSON(obj);
+          if(!settings.fromJSON(obj)) {
+            sendError(server, 400, "Invalid host name");
+            return;
+          }
           settings.save();
           if(settings.checkForUpdate != checkForUpdate) git.emitUpdateCheck();
           if(obj.containsKey("hostname")) net.updateHostname();
