@@ -413,6 +413,7 @@ function putJSONSync(url, data, cb) {
 var socket;
 var tConnect = null;
 var sockIsOpen = false;
+var sockAccepted = false; // Le serveur a envoyé « Connected » : jeton accepté.
 var connecting = false;
 var connects = 0;
 var connectFailed = 0;
@@ -430,10 +431,31 @@ async function initSockets() {
     let host = window.location.protocol === 'file:' ? hst : window.location.hostname;
     try {
         const wsProto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-        const wsAuth = security.apiKey ? `?apikey=${encodeURIComponent(security.apiKey)}` : '';
+        const sockKey = security.apiKey;
+        const wsAuth = sockKey ? `?apikey=${encodeURIComponent(sockKey)}` : '';
+        sockAccepted = false;
         socket = new WebSocket(`${wsProto}://${host}:8080/${wsAuth}`);
         socket.onmessage = (evt) => {
-            if (evt.data.startsWith('42')) {
+            if (evt.data === 'Connected') {
+                // Le serveur accepte le handshake puis déconnecte si le jeton est refusé : les données ne
+                // sont rechargées qu'une fois la connexion confirmée.
+                sockAccepted = true;
+                connects++;
+                if (general.reloadApp) {
+                    general.reload();
+                }
+                else {
+                    (async () => {
+                        ui.clearErrors();
+                        await general.loadGeneral();
+                        await wifi.loadNetwork();
+                        await somfy.loadSomfy();
+                        await mqtt.loadMQTT();
+                        if (ui.isConfigOpen()) socket.send('join:0');
+                    })();
+                }
+            }
+            else if (evt.data.startsWith('42')) {
                 let ndx = evt.data.indexOf(',');
                 let eventName = evt.data.substring(3, ndx);
                 let data = evt.data.substring(ndx + 1, evt.data.length - 1);
@@ -513,7 +535,6 @@ async function initSockets() {
             console.log({ msg: 'open', evt: evt });
             sockIsOpen = true;
             connecting = false;
-            connects++;
             connectFailed = 0;
             let wms = document.getElementsByClassName('socket-wait');
             for (let i = 0; i < wms.length; i++) {
@@ -522,26 +543,17 @@ async function initSockets() {
             let errs = document.getElementsByClassName('socket-error');
             for (let i = 0; i < errs.length; i++)
                 errs[i].remove();
-            if (general.reloadApp) {
-                general.reload();
-            }
-            else {
-                (async () => {
-                    ui.clearErrors();
-                    await general.loadGeneral();
-                    await wifi.loadNetwork();
-                    await somfy.loadSomfy();
-                    await mqtt.loadMQTT();
-                    if (ui.isConfigOpen()) socket.send('join:0');
-
-                    //await general.init();
-                    //await somfy.init();
-                    //await mqtt.init();
-                    //await wifi.init();
-                })();
-            }
         };
         socket.onclose = (evt) => {
+            let rejected = sockIsOpen && !sockAccepted;
+            sockIsOpen = false;
+            if (rejected && sockKey === security.apiKey && security.type !== 0 && (security.permissions & 0x01) !== 0x01) {
+                // Jeton refusé : inutile de se reconnecter en boucle, login() relancera le socket.
+                console.log({ msg: 'socket rejected', evt: evt });
+                connecting = false;
+                handleUnauthorized(401);
+                return;
+            }
             wifi.procWifiStrength({ ssid: '', channel: -1, strength: -100 });
             wifi.procEthernet({ connected: false, speed: 0, fullduplex: false });
             if (document.getElementsByClassName('socket-wait').length === 0)
@@ -1228,7 +1240,7 @@ class Security {
                 if (log.success) {
                     this.apiKey = log.apiKey;
                     this.authenticated = true;
-                    if (typeof socket === 'undefined' || !socket) (async () => { await initSockets(); })();
+                    if (!sockIsOpen) (async () => { await reopenSocket(); })();
                     document.getElementById('divUnauthenticated').style.display = 'none';
                     document.getElementById('divAuthenticated').style.display = '';
                     document.getElementById('divContainer').setAttribute('data-auth', true);
