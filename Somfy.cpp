@@ -4583,6 +4583,14 @@ static uint8_t parsePin(JsonObject &obj, const char *key, uint8_t current, bool 
   }
   return (uint8_t)pin;
 }
+// Réglage flottant hors plage (ou NaN, qui échoue aux deux comparaisons) : on garde la valeur courante.
+static float parseRange(JsonObject &obj, const char *key, float current, float lo, float hi) {
+  if(!obj.containsKey(key)) return current;
+  float val = obj[key].as<float>();
+  if(val >= lo && val <= hi) return val;
+  LOG_EF("Invalid %s, keeping current value\n", key);
+  return current;
+}
 void transceiver_config_t::fromJSON(JsonObject& obj) {
     //LOG_I("Deserialize Radio JSON ");
     if(obj.containsKey("type")) this->type = obj["type"];
@@ -4592,9 +4600,10 @@ void transceiver_config_t::fromJSON(JsonObject& obj) {
     this->RXPin = parsePin(obj, "RXPin", this->RXPin, false);
     this->SCKPin = parsePin(obj, "SCKPin", this->SCKPin, true);
     this->TXPin = parsePin(obj, "TXPin", this->TXPin, true);
-    if(obj.containsKey("rxBandwidth")) this->rxBandwidth = obj["rxBandwidth"]; // float
-    if(obj.containsKey("frequency")) this->frequency = obj["frequency"];  // float
-    if(obj.containsKey("deviation")) this->deviation = obj["deviation"];  // float
+    // Plages du CC1101 (fiche technique et ELECHOUSE_CC1101) : kHz pour la bande et la déviation, MHz pour la fréquence.
+    this->rxBandwidth = parseRange(obj, "rxBandwidth", this->rxBandwidth, 58.03f, 812.5f);
+    this->frequency = parseRange(obj, "frequency", this->frequency, 300.0f, 928.0f);
+    this->deviation = parseRange(obj, "deviation", this->deviation, 1.58f, 380.85f);
     if(obj.containsKey("enabled")) this->enabled = obj["enabled"];
     if(obj.containsKey("txPower")) this->txPower = obj["txPower"];
     if(obj.containsKey("proto")) this->proto = static_cast<radio_proto>(obj["proto"].as<uint8_t>());
