@@ -531,6 +531,7 @@ class SomfyShadeController {
   public:
     bool isDirty = false;
     bool configLoaded = false; // Faux tant qu'aucune configuration valide n'a été chargée : commit() refuse alors d'écraser le fichier.
+    bool mqttPurge = true; // Effacer à la prochaine connexion MQTT les topics des identifiants libres (démarrage, suppression, nouveaux réglages).
     uint32_t startingAddress;
     uint8_t getNextRoomId();
     uint8_t getNextShadeId();

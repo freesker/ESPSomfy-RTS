@@ -34,6 +34,7 @@ bool MQTTClass::end() {
 // au lieu d'attendre la fin d'un délai croissant (jusqu'à 5 min) hérité des échecs précédents.
 void MQTTClass::reset() {
   this->disconnect();
+  somfy.mqttPurge = true; // Broker ou Root Topic peut-être changé.
   this->lastConnect = 0;
   this->reconnectDelay = MQTT_RECONNECT_MIN_MS;
 }

@@ -3490,12 +3490,11 @@ void SomfyShadeController::publish() {
   }
   strcat(arrIds, "]");
   mqtt.publish("shades", arrIds, true);
-  for(uint8_t i = 1; i <= SOMFY_MAX_SHADES; i++) {
-    SomfyShade *shade = this->getShadeById(i);
-    if(shade) continue;
-    else {
-      SomfyShade::unpublish(i);
-    }
+  // Une vingtaine de topics vides par identifiant libre : le balayage n'est refait que s'il a pu
+  // rester des topics orphelins, et non à chaque reconnexion.
+  const bool purge = this->mqttPurge;
+  for(uint8_t i = 1; purge && i <= SOMFY_MAX_SHADES; i++) {
+    if(!this->getShadeById(i)) SomfyShade::unpublish(i);
   }
   strcpy(arrIds, "[");
   for(uint8_t i = 0; i < SOMFY_MAX_GROUPS; i++) {
@@ -3507,11 +3506,10 @@ void SomfyShadeController::publish() {
   }
   strcat(arrIds, "]");
   mqtt.publish("groups", arrIds, true);
-  for(uint8_t i = 1; i <= SOMFY_MAX_GROUPS; i++) {
-    SomfyGroup *group = this->getGroupById(i);
-    if(group) continue;
-    else SomfyGroup::unpublish(i);
+  for(uint8_t i = 1; purge && i <= SOMFY_MAX_GROUPS; i++) {
+    if(!this->getGroupById(i)) SomfyGroup::unpublish(i);
   }
+  if(mqtt.connected()) this->mqttPurge = false; // Balayage interrompu par une déconnexion : à refaire.
 }
 uint8_t SomfyShadeController::getNextShadeId() {
   // There is no shortcut for this since the deletion of
@@ -3925,6 +3923,7 @@ bool SomfyShadeController::deleteShade(uint8_t shadeId) {
     if(this->shades[i].getShadeId() == shadeId) {
       shades[i].emitState("shadeRemoved");
       shades[i].unpublish();
+      if(!mqtt.connected()) this->mqttPurge = true;
       this->shades[i].clear();
     }
   }
@@ -3960,6 +3959,7 @@ bool SomfyShadeController::deleteGroup(uint8_t groupId) {
     if(this->groups[i].getGroupId() == groupId) {
       groups[i].emitState("groupRemoved");
       groups[i].unpublish();
+      if(!mqtt.connected()) this->mqttPurge = true;
       this->groups[i].clear();
     }
   }
