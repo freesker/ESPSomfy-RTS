@@ -471,8 +471,11 @@ void somfy_frame_t::copy(somfy_frame_t &frame) {
 }
 void SomfyShadeController::end() { this->transceiver.disableReceive(); }
 SomfyShadeController::SomfyShadeController() {
+  // getEfuseMac() place mac[0] dans l'octet de poids faible : les trois premiers octets sont l'OUI,
+  // commun à tous les modules d'un lot. On part donc des octets propres à la carte (mac[3..5]).
+  // Seules les nouvelles adresses en dépendent, celles déjà enregistrées ne changent pas.
   uint64_t mac = ESP.getEfuseMac();
-  this->startingAddress = mac & 0x0FFFFF;
+  this->startingAddress = (mac >> 24) & 0x0FFFFF;
 }
 SomfyShade *SomfyShadeController::findShadeByRemoteAddress(uint32_t address) {
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
