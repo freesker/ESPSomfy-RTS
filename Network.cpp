@@ -587,6 +587,9 @@ bool Network::connect(conn_types_t ctype) {
     this->connectWired();
   }
   else if(ctype == conn_types_t::ap || (!this->connected() && elapsed(this->disconnectTime, CONNECT_TIMEOUT))) {
+    // Point d'accès jamais démarré (échec de softAP(), AP_START non reçu) : openingSoftAP n'était remis
+    // à false que par AP_START et l'ouverture n'était plus jamais retentée. Nouvel essai après le délai.
+    if(this->openingSoftAP && !this->softAPOpened && elapsed(this->disconnectTime, CONNECT_TIMEOUT)) this->openingSoftAP = false;
     if(!this->softAPOpened && !this->openingSoftAP) {
       this->disconnectTime = millis();
       this->openSoftAP();
