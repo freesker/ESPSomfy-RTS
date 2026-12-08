@@ -4158,7 +4158,9 @@ bool somfy_tx_queue_t::pop(somfy_tx_t *tx) {
   }
   return false;
 }
-void somfy_tx_queue_t::push(somfy_rx_t *rx) { this->push(rx->cpt_synchro_hw, rx->payload, rx->bit_length); }
+// L'ISR compte des fronts, deux par impulsion de synchro (4/14 en 56 bits, 24/12 en 80 bits) ; sendFrame
+// attend un nombre d'impulsions, dont 2 ou 12 signalent la première trame (impulsion de réveil).
+void somfy_tx_queue_t::push(somfy_rx_t *rx) { this->push(rx->cpt_synchro_hw / 2, rx->payload, rx->bit_length); }
 void somfy_tx_queue_t::push(uint8_t hwsync, uint8_t *payload, uint8_t bit_length) {
   if(this->length >= MAX_TX_BUFFER) {
     // We have overflowed the buffer simply empty the last item
