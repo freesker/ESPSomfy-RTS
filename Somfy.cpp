@@ -4221,7 +4221,7 @@ bool somfy_rx_queue_t::pop(somfy_rx_t *rx) {
 }
 
 void Transceiver::sendFrame(byte *frame, uint8_t sync, uint8_t bitLength) {
-  if(!this->config.enabled) return;
+  if(!this->config.radioInit) return; // Radio désactivée ou non initialisée (puce absente, init sautée après un blocage).
   // gpio_set_level gère les deux banques de GPIO : l'écriture directe de GPIO_OUT_W1TS_REG avec
   // 1 << TXPin ne couvrait que les broches 0 à 31 (une broche 32+ pilotait GPIO 0 sans rien émettre).
   const gpio_num_t pin = (gpio_num_t)this->config.TXPin;
@@ -4437,7 +4437,7 @@ float markFreq = 433.0f;
 int markRSSI = -100;
 uint32_t lastScan = 0;
 void Transceiver::beginFrequencyScan() {
-  if(this->config.enabled) {
+  if(this->config.radioInit) {
     this->disableReceive();
     rxmode = 3;
     pinMode(this->config.RXPin, INPUT);
@@ -4581,7 +4581,7 @@ void Transceiver::clearReceived(void) {
 }
 void Transceiver::enableReceive(void) {
     if(rxmode > 0) return;
-    if(this->config.enabled) {
+    if(this->config.radioInit) {
       rxmode = 1;
       pinMode(this->config.RXPin, INPUT);
       interruptPin = digitalPinToInterrupt(this->config.RXPin);
@@ -4963,8 +4963,8 @@ void transceiver_config_t::apply() {
       }
       else {
           LOG_ILN("Successfully set up the radio");
+          this->radioInit = true; // Avant enableReceive, qui l'exige.
           somfy.transceiver.enableReceive();
-          this->radioInit = true;
       }
       pref.begin("CC1101");
       pref.putBool("radioInit", true);
@@ -5060,7 +5060,7 @@ void Transceiver::beginTransmit() {
     // Une émission pendant un scan de fréquence laissait la radio calée sur la fréquence de scan :
     // le scan est terminé proprement (fréquence configurée réappliquée, état émis) avant d'émettre.
     if(rxmode == 3) this->endFrequencyScan();
-    if(this->config.enabled) {
+    if(this->config.radioInit) {
       this->disableReceive();
       pinMode(this->config.TXPin, OUTPUT);
       digitalWrite(this->config.TXPin, 0);
@@ -5068,7 +5068,7 @@ void Transceiver::beginTransmit() {
     }
 }
 void Transceiver::endTransmit() {
-    if(this->config.enabled) {
+    if(this->config.radioInit) {
       ELECHOUSE_cc1101.setSidle();
       //delay(100);
       this->enableReceive();
