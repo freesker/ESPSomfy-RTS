@@ -238,9 +238,11 @@ void Web::handleLogin(WebServer &server) {
       }
       else {
           JsonObject objin = docin.as<JsonObject>();
-          if(objin.containsKey("username") && objin["username"]) strlcpy(username, objin["username"], sizeof(username));
-          if(objin.containsKey("password") && objin["password"]) strlcpy(password, objin["password"], sizeof(password));
-          if(objin.containsKey("pin") && objin["pin"]) strlcpy(pin, objin["pin"], sizeof(pin));
+          // « | "" » : une valeur absente ou qui n'est pas une chaîne (nombre, booléen, objet) donne "",
+          // jamais un pointeur nul passé à strlcpy.
+          strlcpy(username, objin["username"] | "", sizeof(username));
+          strlcpy(password, objin["password"] | "", sizeof(password));
+          strlcpy(pin, objin["pin"] | "", sizeof(pin));
       }
     }
     else {
