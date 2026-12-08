@@ -1268,17 +1268,6 @@ class General {
         ui.toElement(document.getElementById('divSystemSettings'), { general: { hostname: 'ESPSomfyRTS', username: '', password: '', posixZone: 'UTC0', ntpServer: 'pool.ntp.org' } });
         this.initialized = true;
     }
-    getCookie(cname) {
-        let n = cname + '=';
-        let cookies = document.cookie.split(';');
-        console.log(cookies);
-        for (let i = 0; i < cookies.length; i++) {
-            let c = cookies[i];
-            while (c.charAt(0) === ' ') c = c.substring(0);
-            if (c.indexOf(n) === 0) return c.substring(n.length, c.length);
-        }
-        return '';
-    }
     reload() {
         let addMetaTag = (name, content) => {
             let meta = document.createElement('meta');
