@@ -509,8 +509,10 @@ bool ShadeConfigFile::restoreFile(SomfyShadeController *s, const char *filename,
     if(opened) this->end();
     return false;
   }
-  s->configLoaded = true;
   if(opts.shades) {
+    // Seule une restauration des volets lève la garde de commit() : un shades.cfg invalide ne doit pas
+    // être écrasé par une configuration vide après une restauration des seuls réglages.
+    s->configLoaded = true;
     LOG_ILN("Restoring Rooms...");
     for(uint8_t i = 0; i < this->header.roomRecords; i++) {
       this->readRoomRecord(&s->rooms[i]);
