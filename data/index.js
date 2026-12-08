@@ -2234,7 +2234,7 @@ class Somfy {
             divCfg += '</div>';
             divOpts += `<option value="${room.roomId}">${esc(room.name)}</option>`;
             _rooms.push(room);
-            divCtl += `<div class='room-row' data-roomid="${room.roomId}" onclick="somfy.selectRoom(${room.roomId});event.stopPropagation();">${room.name}</div>`;
+            divCtl += `<div class='room-row' data-roomid="${room.roomId}" onclick="somfy.selectRoom(${room.roomId});event.stopPropagation();">${esc(room.name)}</div>`;
         }
         document.getElementById('divRoomSelector').style.display = rooms.length === 0 ? 'none' : '';
         document.getElementById('divRoomSelector-list').innerHTML = divCtl;
