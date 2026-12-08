@@ -1048,8 +1048,8 @@ void SomfyShade::checkMovement() {
           && this->sunStart
           && (curTime - this->sunStart) >= SOMFY_SUN_TIMEOUT)
       {
-        this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
-        //this->target = this->myPos >= 0 ? this->myPos : 100.0f;
+        if(this->tiltType == tilt_types::tiltonly) this->p_tiltTarget(this->myTiltPos >= 0 ? this->myTiltPos : 100.0f);
+        else this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
         this->sunDone = true;
         LOG_DF("[%u] Sun -> done\r\n", this->shadeId);
       }
@@ -1057,8 +1057,8 @@ void SomfyShade::checkMovement() {
           && this->noWindStart
           && (curTime - this->noWindStart) >= SOMFY_NO_WIND_TIMEOUT)
       {
-        this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
-        //this->target = this->myPos >= 0 ? this->myPos : 100.0f;
+        if(this->tiltType == tilt_types::tiltonly) this->p_tiltTarget(this->myTiltPos >= 0 ? this->myTiltPos : 100.0f);
+        else this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
         this->noWindDone = true;
         LOG_EF("[%u] No Wind -> done\r\n", this->shadeId);
       }
