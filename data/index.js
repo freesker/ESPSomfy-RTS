@@ -1795,7 +1795,7 @@ class Wifi {
     }
     selectSSID(el) {
         let obj = {
-            name: el.querySelector('span.ssid').innerHTML,
+            name: el.querySelector('span.ssid').textContent,
             encryption: el.getAttribute('data-encryption'),
             strength: parseInt(el.getAttribute('data-strength'), 10),
             channel: parseInt(el.getAttribute('data-channel'), 10)
