@@ -96,6 +96,13 @@ void Web::handleDeserializationError(WebServer &server, DeserializationError &er
 #define LOGIN_MAX_FAILURES 5
 #define STATIC_CACHE_SECONDS 604800UL // 7 jours : les URL des ressources portent la version (?v=), l'ETag couvre le reste.
 #define LOGIN_LOCK_MS 60000UL
+#define LOGIN_SLOTS 4
+struct login_attempts_t {
+  uint32_t ip;
+  uint8_t failures;
+  uint32_t lastFailure;
+};
+static login_attempts_t loginAttempts[LOGIN_SLOTS];
 static bool constantTimeEquals(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   uint8_t diff = (uint8_t)(la != lb);
@@ -236,22 +243,29 @@ void Web::handleLogin(WebServer &server) {
       server.send(200, _encoding_json, g_content);
       return;
     }
-    // Limitation des tentatives : après LOGIN_MAX_FAILURES échecs, /login est verrouillé LOGIN_LOCK_MS.
-    static uint8_t loginFailures = 0;
-    static uint32_t loginLockUntil = 0;
-    if(loginFailures >= LOGIN_MAX_FAILURES) {
-      if((int32_t)(millis() - loginLockUntil) < 0) {
-        obj["success"] = false;
-        obj["msg"] = "Too many failed attempts, try again later";
-        serializeJson(doc, g_content);
-        server.send(429, _encoding_json, g_content);
-        return;
-      }
-      loginFailures = 0;
+    // Limitation des tentatives par adresse : après LOGIN_MAX_FAILURES échecs, /login est verrouillé
+    // LOGIN_LOCK_MS pour cette adresse seulement, un tiers ne peut donc plus bloquer tout le monde.
+    // Une entrée est libérée LOGIN_LOCK_MS après son dernier échec ; si toutes sont occupées, la
+    // tentative est refusée plutôt que d'effacer le compteur d'une autre adresse.
+    uint32_t ip = (uint32_t)server.client().remoteIP();
+    login_attempts_t *la = nullptr;
+    for(uint8_t i = 0; i < LOGIN_SLOTS; i++) {
+      login_attempts_t *a = &loginAttempts[i];
+      if(a->failures && elapsed(a->lastFailure, LOGIN_LOCK_MS)) a->failures = 0;
+      if(a->failures == 0) { if(!la) la = a; }
+      else if(a->ip == ip) { la = a; break; }
     }
+    if(!la || la->failures >= LOGIN_MAX_FAILURES) {
+      obj["success"] = false;
+      obj["msg"] = "Too many failed attempts, try again later";
+      serializeJson(doc, g_content);
+      server.send(429, _encoding_json, g_content);
+      return;
+    }
+    la->ip = ip;
     char username[33] = "";
     char password[33] = "";
-    char pin[5] = "";
+    char pin[33] = ""; // plus grand que le PIN : une saisie trop longue est refusée, pas tronquée
     memset(username, 0x00, sizeof(username));
     memset(password, 0x00, sizeof(password));
     memset(pin, 0x00, sizeof(pin));
@@ -299,8 +313,11 @@ void Web::handleLogin(WebServer &server) {
         obj["apiKey"] = token;
       }
     }
-    if(obj["success"].as<bool>()) loginFailures = 0;
-    else if(++loginFailures >= LOGIN_MAX_FAILURES) loginLockUntil = millis() + LOGIN_LOCK_MS;
+    if(obj["success"].as<bool>()) la->failures = 0;
+    else {
+      la->failures++;
+      la->lastFailure = millis();
+    }
     serializeJson(doc, g_content);
     server.send(200, _encoding_json, g_content);
     return;
