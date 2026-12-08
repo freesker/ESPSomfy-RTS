@@ -840,7 +840,7 @@ void Web::handleShade(WebServer &server) {
         if (obj.containsKey("shadeId")) {
           SomfyShade* shade = somfy.getShadeById(obj["shadeId"]);
           if (shade) {
-            uint8_t err = shade->fromJSON(obj);
+            int8_t err = shade->fromJSON(obj);
             if(err == 0) {
               shade->save();
               JsonResponse resp;

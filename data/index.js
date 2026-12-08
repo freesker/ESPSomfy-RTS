@@ -14,6 +14,7 @@ var errors = [
     { code: -10, desc: "Pin setting in use for Transceiver.  Output pins cannot be re-used." },
     { code: -11, desc: "Pin setting in use for Ethernet Adapter.  Output pins cannot be re-used." },
     { code: -12, desc: "Pin setting in use on another motor.  Output pins cannot be re-used." },
+    { code: -14, desc: "Invalid radio data (bit length, protocol, shade type or tilt type)." },
     { code: -21, desc: "Git Update: Flash write failed." },
     { code: -22, desc: "Git Update: Flash erase failed." },
     { code: -23, desc: "Git Update: Flash read failed." },
