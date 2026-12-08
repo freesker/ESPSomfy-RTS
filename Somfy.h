@@ -356,6 +356,7 @@ class SomfyShade : public SomfyRemote {
     void setGPIOs();
     void triggerGPIOs(somfy_frame_t &frame);
     bool usesPin(uint8_t pin);
+    void initGPIOs();
     // State Setters
     int8_t p_direction(int8_t dir);
     int8_t p_tiltDirection(int8_t dir);

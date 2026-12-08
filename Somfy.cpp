@@ -532,11 +532,7 @@ bool SomfyShadeController::begin() {
   // et non pendant la lecture de chaque enregistrement (un backup d'une autre carte pilotait des
   // broches arbitraires avant tout contrôle).
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
-    SomfyShade *shade = &this->shades[i];
-    if(shade->getShadeId() == 255 || (shade->proto != radio_proto::GP_Relay && shade->proto != radio_proto::GP_Remote)) continue;
-    if(GPIO_IS_VALID_OUTPUT_GPIO(shade->gpioUp)) pinMode(shade->gpioUp, OUTPUT);
-    if(GPIO_IS_VALID_OUTPUT_GPIO(shade->gpioDown)) pinMode(shade->gpioDown, OUTPUT);
-    if(shade->proto == radio_proto::GP_Remote && GPIO_IS_VALID_OUTPUT_GPIO(shade->gpioMy)) pinMode(shade->gpioMy, OUTPUT);
+    if(this->shades[i].getShadeId() != 255) this->shades[i].initGPIOs();
   }
 
   // Set the radio type for shades that have yet to be specified.
@@ -3005,6 +3001,18 @@ bool SomfyShade::isToggle() {
   }
   return false;
 }
+// Le décalage de GPIO_IS_VALID_OUTPUT_GPIO n'est défini que pour une broche < 64 (255 = non utilisée).
+static bool validOutputPin(uint8_t pin) { return pin < 64 && GPIO_IS_VALID_OUTPUT_GPIO(pin); }
+// Passe en sortie les seules broches utilisées par le volet et valides pour la puce : selon le type,
+// les mêmes que celles contrôlées par validateJSON().
+void SomfyShade::initGPIOs() {
+  if(this->proto != radio_proto::GP_Relay && this->proto != radio_proto::GP_Remote) return;
+  uint8_t pins[3] = {this->gpioUp, this->gpioDown, this->gpioMy};
+  if(this->shadeType == shade_types::drycontact || (this->isToggle() && this->proto == radio_proto::GP_Remote)) pins[0] = pins[2] = 255;
+  else if(this->shadeType == shade_types::drycontact2 || this->proto == radio_proto::GP_Relay) pins[2] = 255;
+  for(uint8_t pin : pins)
+    if(validOutputPin(pin)) pinMode(pin, OUTPUT);
+}
 bool SomfyShade::usesPin(uint8_t pin) {
   if(this->proto != radio_proto::GP_Remote && this->proto != radio_proto::GP_Relay) return false;
   if(this->gpioDown == pin) return true;
@@ -3095,7 +3103,7 @@ int8_t SomfyShade::validateJSON(JsonObject &obj) {
           (myPin != 255 && settings.Ethernet.usesPin(myPin)))
           ret = -11;
       }
-      if((upPin != 255 && !GPIO_IS_VALID_OUTPUT_GPIO(upPin)) || (downPin != 255 && !GPIO_IS_VALID_OUTPUT_GPIO(downPin)) || (myPin != 255 && !GPIO_IS_VALID_OUTPUT_GPIO(myPin)))
+      if((upPin != 255 && !validOutputPin(upPin)) || (downPin != 255 && !validOutputPin(downPin)) || (myPin != 255 && !validOutputPin(myPin)))
         ret = -13;
       if(ret == 0) {
         for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
@@ -3201,13 +3209,11 @@ int8_t SomfyShade::fromJSON(JsonObject &obj) {
     if(this->proto == radio_proto::GP_Remote || this->proto == radio_proto::GP_Relay) {
       if(obj.containsKey("gpioUp")) this->gpioUp = obj["gpioUp"];
       if(obj.containsKey("gpioDown")) this->gpioDown = obj["gpioDown"];
-      pinMode(this->gpioUp, OUTPUT);
-      pinMode(this->gpioDown, OUTPUT);
     }
     if(this->proto == radio_proto::GP_Remote) {
       if(obj.containsKey("gpioMy")) this->gpioMy = obj["gpioMy"];
-      pinMode(this->gpioMy, OUTPUT);
     }
+    this->initGPIOs();
   }
   return err;
 }
