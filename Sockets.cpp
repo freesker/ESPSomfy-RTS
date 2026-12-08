@@ -111,7 +111,10 @@ static bool validateSocketHeader(String name, String value) {
 void SocketEmitter::begin() {
   sockServer.onValidateHttpHeader(validateSocketHeader, nullptr, 0);
   sockServer.begin();
-  sockServer.enableHeartbeat(20000, 10000, 3);
+  // Un client disparu sans fermer sa connexion (téléphone sorti du Wi-Fi) remplit le tampon d'émission
+  // TCP, puis chaque écriture vers lui bloque loop() jusqu'à plusieurs secondes : il doit être détecté
+  // et déconnecté vite (environ 20 s au lieu de 50 s avec un ping toutes les 20 s et 3 essais de 10 s).
+  sockServer.enableHeartbeat(10000, 5000, 2);
   sockServer.onEvent(this->wsEvent);
   LOG_DLN("Socket Server Started...");
   //settings.printAvailHeap();
