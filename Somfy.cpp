@@ -3481,7 +3481,14 @@ bool SomfyRemote::toJSON(JsonObject &obj) {
 */
 // Une adresse Somfy tient sur 24 bits : au-delà, la clé NVS du rolling code était tronquée et
 // l'adresse ne correspondait jamais à celle reçue en écho.
-void SomfyRemote::setRemoteAddress(uint32_t address) { this->m_remoteAddress = address & 0xFFFFFF; snprintf(this->m_remotePrefId, sizeof(this->m_remotePrefId), "_%lu", (unsigned long)this->m_remoteAddress); }
+void SomfyRemote::setRemoteAddress(uint32_t address) {
+  address &= 0xFFFFFF;
+  // Le code en mémoire sert de plancher à getNextRollingCode : il ne vaut que pour l'adresse courante,
+  // sinon le compteur de l'ancienne adresse serait imposé à la nouvelle (le NVS de celle-ci fait foi).
+  if(address != this->m_remoteAddress) this->lastRollingCode = 0;
+  this->m_remoteAddress = address;
+  snprintf(this->m_remotePrefId, sizeof(this->m_remotePrefId), "_%lu", (unsigned long)this->m_remoteAddress);
+}
 uint32_t SomfyRemote::getRemoteAddress() { return this->m_remoteAddress; }
 void SomfyShadeController::processFrame(somfy_frame_t &frame, bool internal) {
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
