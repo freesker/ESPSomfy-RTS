@@ -214,8 +214,13 @@ bool MQTTClass::connect() {
       char lwtTopic[128] = "status";
       if(strlen(settings.MQTT.rootTopic) > 0)
         snprintf(lwtTopic, sizeof(lwtTopic), "%s/status", settings.MQTT.rootTopic);
-      esp_task_wdt_reset();
-      if(mqttClient.connect(this->clientId, settings.MQTT.username, settings.MQTT.password, lwtTopic, 0, true, "offline")) {
+      // Un broker désigné par son nom est résolu dans connect() : sans réponse DNS, le core 2.0.17
+      // attend jusqu'à ~15 s, au-delà du watchdog de 7 s. La tâche sort du watchdog le temps de
+      // l'appel (comme pour le scan Wi-Fi) ; le délai croissant entre tentatives borne le gel de loop().
+      esp_task_wdt_delete(NULL);
+      bool ok = mqttClient.connect(this->clientId, settings.MQTT.username, settings.MQTT.password, lwtTopic, 0, true, "offline");
+      esp_task_wdt_add(NULL);
+      if(ok) {
         LOG_I("Successfully connected MQTT client ");
         LOG_ILN(this->clientId);
         this->publish("status", "online", true);
