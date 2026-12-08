@@ -621,6 +621,7 @@ void Web::handleRepeatCommand(WebServer& server) {
       //serializeJson(sdoc, g_content);
       //server.send(200, _encoding_json, g_content);
     }
+    else sendError(server, 400, "No shade or group id was supplied.");
   }
   else {
     sendError(server, 405, "Invalid Http method");
@@ -1209,7 +1210,7 @@ void Web::handleReboot(WebServer &server) {
     server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully started reboot\"}");
   }
   else {
-    server.send(201, _encoding_json, "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+    sendError(server, 405, "Invalid Http method");
   }
 }
 void Web::begin() {
@@ -1580,6 +1581,7 @@ void Web::begin() {
         sendError(server, 400, "You must supply a valid group id.");
       }
     }
+    else sendError(server, 405, "Invalid Http method");
     
     });
   server.on("/saveRoom", []() {
@@ -1616,6 +1618,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No room object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
   });
 
   server.on("/saveShade", []() {
@@ -1659,6 +1662,7 @@ void Web::begin() {
       }
       else { sendError(server, 400, "No shade object supplied."); return; }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/saveGroup", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1694,6 +1698,7 @@ void Web::begin() {
       }
       else { sendError(server, 400, "No group object supplied."); return; }
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/setMyPosition", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1787,6 +1792,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/setPaired", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1865,6 +1871,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/linkRepeater", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1900,6 +1907,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/unlinkRepeater", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1935,6 +1943,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   
   server.on("/unlinkRemote", []() {
@@ -1976,6 +1985,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No remote object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/linkRemote", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2017,6 +2027,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No remote object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/linkToGroup", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2063,6 +2074,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No linking object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/unlinkFromGroup", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2118,6 +2130,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No unlinking object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/deleteRoom", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2421,7 +2434,7 @@ void Web::begin() {
         server.send(200, _encoding_json, g_content);
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2470,7 +2483,7 @@ void Web::begin() {
         resp.endResponse();
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2521,6 +2534,7 @@ void Web::begin() {
       else
         sendError(server, 400, "No address or rolling code provided");
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/setgeneral", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2556,7 +2570,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set General Settings\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2609,7 +2623,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set Network Settings\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2631,7 +2645,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set Network Settings\"}");
       }
       else {
-        server.send(201, _encoding_json, "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2675,7 +2689,7 @@ void Web::begin() {
         }
       }
       else {
-        server.send(201, _encoding_json, "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2768,7 +2782,7 @@ void Web::begin() {
         */
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2817,7 +2831,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set room order\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2849,7 +2863,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set shade order\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2881,7 +2895,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set group order\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });  
