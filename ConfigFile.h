@@ -82,7 +82,6 @@ class ShadeConfigFile : public ConfigFile {
     bool readNetRecord(restore_options_t &opts);
     bool readTransRecord(transceiver_config_t &cfg);
   public:
-    static bool exists();
     static bool load(SomfyShadeController *somfy, const char *filename = "/shades.cfg");
     static bool restore(SomfyShadeController *somfy, const char *filename, restore_options_t &opts);
     bool begin(const char *filename, bool readOnly = false);

@@ -508,27 +508,27 @@ bool SomfyShadeController::begin() {
   // Load up all the configuration data.
   //ShadeConfigFile::getAppVersion(this->appVersion);
   LOG_DF("App Version:%u.%u.%u\n", settings.appVersion.major, settings.appVersion.minor, settings.appVersion.build);
-  if(ShadeConfigFile::exists()) {
-    LOG_DLN("shades.cfg exists so we are using that");
-    // Repli : la copie précédente puis la sauvegarde manuelle. Sans configuration valide, commit()
-    // refuse d'écraser le fichier avec un état vide.
-    if(ShadeConfigFile::load(this)) this->configLoaded = true;
-    else if(LittleFS.exists("/shades.bak") && ShadeConfigFile::load(this, "/shades.bak")) {
-      LOG_ELN("shades.cfg is invalid, loaded shades.bak instead");
+  // Repli si shades.cfg est absent ou invalide : la nouvelle copie déjà validée (coupure entre les
+  // deux renommages de commit()), la copie précédente puis la sauvegarde manuelle. Si l'un de ces
+  // fichiers existe sans être valide, commit() refuse d'écraser la configuration avec un état vide.
+  static const char *const cfgFiles[] = {"/shades.cfg", "/shades.new", "/shades.bak", "/controller.backup"};
+  bool found = false;
+  for(uint8_t i = 0; i < sizeof(cfgFiles) / sizeof(cfgFiles[0]) && !this->configLoaded; i++) {
+    if(!LittleFS.exists(cfgFiles[i])) continue;
+    found = true;
+    if(ShadeConfigFile::load(this, cfgFiles[i])) {
       this->configLoaded = true;
-      this->isDirty = true;
+      if(i > 0) {
+        LOG_EF("shades.cfg is missing or invalid, loaded %s instead\n", cfgFiles[i]);
+        this->isDirty = true;
+      }
     }
-    else if(LittleFS.exists("/controller.backup") && ShadeConfigFile::load(this, "/controller.backup")) {
-      LOG_ELN("shades.cfg is invalid, loaded controller.backup instead");
-      this->configLoaded = true;
-      this->isDirty = true;
-    }
-    else LOG_ELN("shades.cfg is invalid and no usable backup was found: configuration will not be overwritten");
   }
-  else {
+  if(!found) {
     LOG_DLN("Starting clean");
     this->configLoaded = true;
   }
+  else if(!this->configLoaded) LOG_ELN("shades.cfg is invalid and no usable backup was found: configuration will not be overwritten");
   this->transceiver.begin();
   // Les broches des volets relais sont configurées une fois la configuration validée et chargée,
   // et non pendant la lecture de chaque enregistrement (un backup d'une autre carte pilotait des
@@ -567,7 +567,8 @@ bool SomfyShadeController::commit() {
   }
   esp_task_wdt_reset(); // Make sure we don't reset inadvertently.
   // Écriture atomique : nouveau fichier, relecture et validation, puis renommage (rename est atomique
-  // sur LittleFS). L'ancien fichier survit dans shades.bak.
+  // sur LittleFS). L'ancien fichier survit dans shades.bak, qui n'est supprimé que si shades.cfg existe
+  // pour le remplacer ; begin() reprend shades.new si une coupure survient entre les deux renommages.
   ShadeConfigFile file;
   if(!file.begin("/shades.new", false)) return false;
   bool ok = file.save(this);
@@ -582,8 +583,10 @@ bool SomfyShadeController::commit() {
     LittleFS.remove("/shades.new");
     return false;
   }
-  LittleFS.remove("/shades.bak");
-  if(LittleFS.exists("/shades.cfg")) LittleFS.rename("/shades.cfg", "/shades.bak");
+  if(LittleFS.exists("/shades.cfg")) {
+    LittleFS.remove("/shades.bak");
+    LittleFS.rename("/shades.cfg", "/shades.bak");
+  }
   if(!LittleFS.rename("/shades.new", "/shades.cfg")) {
     LOG_ELN("Error renaming shades.new");
     return false;

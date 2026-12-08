@@ -1032,4 +1032,3 @@ bool ShadeConfigFile::writeTransRecord(transceiver_config_t &cfg) {
   this->writeInt8(cfg.txPower, CFG_REC_END);
   return true;
 }
-bool ShadeConfigFile::exists() { return LittleFS.exists("/shades.cfg"); }
