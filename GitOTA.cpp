@@ -255,6 +255,9 @@ class GitBodyStream : public Stream {
 void GitRelease::setAssetProperty(const char *key, const char *val) {
   if(strcmp(key, "name") == 0) {
     //LOG_ILN(val);
+    // Seuls les binaires comptent : un « xxx.bin.sha256 » ne doit pas ajouter de carte.
+    size_t len = strlen(val);
+    if(len < 4 || strcmp(val + len - 4, ".bin") != 0) return;
     if(strstr(val, "littlefs.bin")) this->hasFS = true;
     else if(strstr(val, "ino.esp32.bin")) {
       if(strlen(this->hwVersions)) strcat(this->hwVersions, ",");
@@ -359,7 +362,7 @@ int16_t GitRepo::getReleases(uint8_t num) {
       r->setAssetProperty("name", aname);
       const char *digest = asset["digest"] | "";
       if(strncmp(digest, "sha256:", 7) != 0) continue;
-      if(strstr(aname, "littlefs.bin")) strlcpy(r->fsDigest, digest + 7, sizeof(r->fsDigest));
+      if(strcmp(aname, "SomfyController.littlefs.bin") == 0) strlcpy(r->fsDigest, digest + 7, sizeof(r->fsDigest));
       else if(strcmp(aname, GitUpdater::firmwareFileName()) == 0) strlcpy(r->fwDigest, digest + 7, sizeof(r->fwDigest));
     }
   }
