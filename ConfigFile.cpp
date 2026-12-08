@@ -98,26 +98,17 @@ bool ConfigFile::readString(char *buff, size_t len) {
   if(!this->file) return false;
   memset(buff, 0x00, len);
   uint16_t i = 0;
-  while(i < len - 1) { // dernier octet réservé au terminateur
-    uint8_t val;
-    if(this->file.read(&val, 1) == 1) {
-      switch(val) {
-        case CFG_REC_END:
-        case CFG_VALUE_SEP:
-          _rtrim(buff);
-          return true;
-      }
-      buff[i++] = val;
-      if(i == len - 1) {
-        _rtrim(buff);
-        return true;
-      }
+  uint8_t val;
+  // Le séparateur qui suit le champ doit toujours être consommé, même tampon plein : writeString écrit
+  // len-1 caractères puis le séparateur. Les caractères en trop sont ignorés (terminateur préservé).
+  while(this->file.read(&val, 1) == 1) {
+    if(val == CFG_REC_END || val == CFG_VALUE_SEP) {
+      _rtrim(buff);
+      return true;
     }
-    else 
-      return false;
+    if(i < len - 1) buff[i++] = val;
   }
-  _rtrim(buff);
-  return true;
+  return false;
 }
 bool ConfigFile::skipValue(size_t len) {
   if(!this->file) return false;
@@ -147,35 +138,26 @@ bool ConfigFile::readVarString(char *buff, size_t len) {
   memset(buff, 0x00, len);
   uint8_t quotes = 0;
   uint16_t i = 0;
-  uint16_t j = 0;
-  while(j < len + 2) { // les deux guillemets ne comptent pas dans la longueur utile
-    uint8_t val;
-    j++;
-    if(this->file.read(&val, 1) == 1) {
-      switch(val) {
-        case CFG_VALUE_SEP:
-          if(quotes >= 2) {
-            _rtrim(buff);
-            return true;
-          }
-          break;
-        case CFG_REC_END:
+  uint8_t val;
+  // Lecture jusqu'au séparateur hors guillemets (ou fin d'enregistrement), même tampon plein : une
+  // valeur de pleine longueur laissait sinon le guillemet fermant et le séparateur dans le flux.
+  while(this->file.read(&val, 1) == 1) {
+    switch(val) {
+      case CFG_VALUE_SEP:
+        if(quotes != 1) {
+          _rtrim(buff);
           return true;
-        case CFG_TOK_QUOTE:
-          quotes++;
-          continue;
-      }
-      buff[i++] = val;
-      if(i == len - 1) {
-        _rtrim(buff);
+        }
+        break;
+      case CFG_REC_END:
         return true;
-      }
+      case CFG_TOK_QUOTE:
+        quotes++;
+        continue;
     }
-    else 
-      return false;
+    if(i < len - 1) buff[i++] = val;
   }
-  _rtrim(buff);
-  return true;
+  return false;
 }
 
 bool ConfigFile::writeString(const char *val, size_t len, const char tok) {
