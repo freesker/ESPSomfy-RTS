@@ -3977,10 +3977,12 @@ bool SomfyShadeController::loadShadesFile(const char *filename) {
   return ok;
 }
 uint16_t SomfyRemote::getNextRollingCode() {
-  pref.begin("ShadeCodes");
-  uint16_t code = pref.getUShort(this->m_remotePrefId, 0);
+  // Le code en mémoire sert de plancher, comme au chargement (max NVS / fichier) : si le NVS est
+  // indisponible ou refuse l'écriture, le code continue d'avancer au lieu de rester bloqué.
+  bool ok = pref.begin("ShadeCodes");
+  uint16_t code = max(this->lastRollingCode, ok ? pref.getUShort(this->m_remotePrefId, 0) : (uint16_t)0);
   if(++code == 0) code = 1; // le décodeur rejette un rolling code nul
-  pref.putUShort(this->m_remotePrefId, code);
+  if(!ok || !pref.putUShort(this->m_remotePrefId, code)) LOG_EF("Rolling code %s non enregistré en NVS\n", this->m_remotePrefId);
   pref.end();
   this->p_lastRollingCode(code);
   //LOG_DF("Getting Next Rolling code %d\n", this->lastRollingCode);
