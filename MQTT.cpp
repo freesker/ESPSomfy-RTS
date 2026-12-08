@@ -117,13 +117,15 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
   if(strncmp(entityType, "shades", sizeof(entityType)) == 0) {
     SomfyShade* shade = somfy.getShadeById(atoi(entityId));
     if (shade) {
+      // Les positions reçues sont dans le même repère que celles publiées : transformPosition inverse
+      // celles d'un volet flipPosition, comme pour l'API web.
       if(strncmp(command, "target", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
           shade->moveToTarget(shade->transformPosition(val));
       }
       if(strncmp(command, "tiltTarget", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->moveToTiltTarget(val);
+          shade->moveToTiltTarget(shade->transformPosition(val));
       }
       else if(strncmp(command, "direction", sizeof(command)) == 0) {
         if(val < 0)
@@ -135,11 +137,11 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
       }
       else if(strncmp(command, "mypos", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->setMyPosition(val);
+          shade->setMyPosition(shade->transformPosition(val));
       }
       else if(strncmp(command, "myTiltPos", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->setMyPosition(shade->myPos, val);
+          shade->setMyPosition(shade->myPos, shade->transformPosition(val));
       }
       else if(strncmp(command, "sunFlag", sizeof(command)) == 0) {
         if(val > 0) shade->sendCommand(somfy_commands::SunFlag);
@@ -153,7 +155,7 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
       }
       else if(strncmp(command, "tiltPosition", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100) {
-          shade->tiltTarget = shade->currentTiltPos = (float)val;
+          shade->tiltTarget = shade->currentTiltPos = shade->transformPosition((float)val);
           shade->emitState();
         }
       }
