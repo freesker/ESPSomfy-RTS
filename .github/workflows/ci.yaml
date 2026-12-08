@@ -43,6 +43,16 @@ jobs:
             --quiet *.cpp *.h SomfyController.ino
         continue-on-error: true
 
+  host-tests:
+    name: Tests hôte (persistance)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: ConfigFile (aller-retour et format publié)
+        run: tests/host/run.sh
+
   lint:
     name: Interface web (ESLint, html-validate)
     runs-on: ubuntu-latest
