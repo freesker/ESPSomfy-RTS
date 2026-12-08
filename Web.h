@@ -14,6 +14,7 @@ class Web {
     bool verifyUploadDigest(WebServer &server);
     bool beginFlashUpload(WebServer &server, int partition);
     void abortFlashUpload();
+    void endFilesystemUpload();
     void sendCacheHeaders(uint32_t seconds=604800);
     void startup();
     void handleLogin(WebServer &server);

@@ -34,7 +34,7 @@ extern Network net;
 // l'image, est conservé en mémoire puis réécrit. shades.cfg est régénéré depuis l'état en mémoire,
 // y compris après un échec : la partition a pu être écrasée en partie.
 static String preservedBackup;
-static void unmountForFilesystemUpdate() {
+void unmountForFilesystemUpdate() {
   preservedBackup = "";
   File f = LittleFS.open("/controller.backup", "r");
   if(f) {
@@ -43,7 +43,7 @@ static void unmountForFilesystemUpdate() {
   }
   LittleFS.end();
 }
-static void remountAfterFilesystemUpdate() {
+void remountAfterFilesystemUpdate() {
   // Une image interrompue peut rendre la partition illisible : la reformater plutôt que de perdre
   // shades.cfg et la sauvegarde au redémarrage (l'interface se restaure par /recoverFilesystem).
   if(!LittleFS.begin() && !LittleFS.begin(true)) {

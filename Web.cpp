@@ -193,6 +193,12 @@ bool Web::beginFlashUpload(WebServer &server, int partition) {
     this->uploadAuthorized = false;
     return false;
   }
+  if(partition == U_SPIFFS) {
+    // Comme pour l'OTA GitHub : pas d'accès au système de fichiers par une instance montée dont les
+    // caches ne reflètent plus la partition en cours d'écrasement.
+    git.lockFS = true;
+    unmountForFilesystemUpdate();
+  }
   somfy.transceiver.end(); // Shut down the radio so we do not get any interrupts during this process.
   mqtt.end();
   this->beginUploadDigest();
@@ -205,6 +211,15 @@ void Web::abortFlashUpload() {
   this->uploadAuthorized = false;
   if(somfy.transceiver.config.radioInit) somfy.transceiver.enableReceive();
   mqtt.begin();
+}
+// Fin de l'écriture de l'image LittleFS, réussie ou non : le système de fichiers est remonté (reformaté
+// s'il est illisible) avant de régénérer shades.cfg depuis l'état en mémoire.
+void Web::endFilesystemUpload() {
+  if(git.lockFS) {
+    remountAfterFilesystemUpdate();
+    git.lockFS = false;
+  }
+  somfy.commit();
 }
 void Web::handleLogin(WebServer &server) {
     StaticJsonDocument<256> doc;
@@ -2254,7 +2269,7 @@ void Web::begin() {
       else if(upload.status == UPLOAD_FILE_ABORTED) {
         LOG_EF("Upload of %s aborted\n", upload.filename.c_str());
         webServer.abortFlashUpload();
-        somfy.commit();
+        webServer.endFilesystemUpload();
       }
       else if (upload.status == UPLOAD_FILE_WRITE) {
         /* flashing littlefs to ESP*/
@@ -2262,24 +2277,24 @@ void Web::begin() {
           Update.printError(Serial);
           LOG_EF("Upload of %s aborted invalid size %d\n", upload.filename.c_str(), upload.currentSize);
           webServer.abortFlashUpload();
-          somfy.commit();
+          webServer.endFilesystemUpload();
         }
         else webServer.updateUploadDigest(upload.buf, upload.currentSize);
       }
       else if (upload.status == UPLOAD_FILE_END) {
         if(!webServer.verifyUploadDigest(server)) {
           webServer.abortFlashUpload();
-          somfy.commit();
+          webServer.endFilesystemUpload();
         }
         else if (Update.end(true)) { //true to set the size to the current progress
           webServer.uploadSuccess = true;
           LOG_IF("Update Success: %u\nRebooting...\n", upload.totalSize);
-          somfy.commit();
+          webServer.endFilesystemUpload();
         }
         else {
           Update.printError(Serial);
           webServer.abortFlashUpload();
-          somfy.commit();
+          webServer.endFilesystemUpload();
         }
       }
       esp_task_wdt_reset();

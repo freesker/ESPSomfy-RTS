@@ -70,4 +70,7 @@ class GitUpdater {
     void emitDownloadProgress(size_t total, size_t loaded, const char *evt = "updateProgress");
     void emitDownloadProgress(uint8_t num, size_t total, size_t loaded, const char *evt = "updateProgress");    
 };
+// Démontage et remontage de LittleFS autour de l'écriture de son image (OTA GitHub ou upload web).
+void unmountForFilesystemUpdate();
+void remountAfterFilesystemUpdate();
 #endif
