@@ -19,7 +19,7 @@ class MQTTClass {
     bool disconnect();
     bool connected();
     void reset();
-    bool unpublish(const char *topic);
+    bool unpublish(const char *topic, bool prefix = true);
     bool publish(const char *topic, const char *payload, bool retain = false);
     bool publish(const char *topic, uint8_t val, bool retain = false);
     bool publish(const char *topic, int8_t val, bool retain = false);

@@ -310,10 +310,11 @@ bool MQTTClass::publish(const char *topic, uint32_t val, bool retain) {
   snprintf(g_content, sizeof(g_content), "%u", val);
   return this->publish(topic, g_content, retain);
 }
-bool MQTTClass::unpublish(const char *topic) {
+// prefix = false pour les topics discovery, publiés par publishDisco() sans le Root Topic.
+bool MQTTClass::unpublish(const char *topic, bool prefix) {
   if(mqttClient.connected()) {
     char top[128];
-    if(strlen(settings.MQTT.rootTopic) > 0)
+    if(prefix && strlen(settings.MQTT.rootTopic) > 0)
       snprintf(top, sizeof(top), "%s/%s", settings.MQTT.rootTopic, topic);
     else
       strlcpy(top, topic, sizeof(top));
