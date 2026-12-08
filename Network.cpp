@@ -65,6 +65,16 @@ conn_types_t Network::preferredConnType() {
   }
 }
 void Network::processPendingEvents() {
+  // Pertes de liaison appliquées ici plutôt que dans la tâche d'événements, et seulement si elles
+  // concernent la connexion active : la perte du Wi-Fi de secours ne coupe pas l'Ethernet, ni l'inverse.
+  if(this->pendingWifiLost) {
+    this->pendingWifiLost = false;
+    if(this->connType != conn_types_t::ethernet) this->linkLost();
+  }
+  if(this->pendingEthLost) {
+    this->pendingEthLost = false;
+    if(this->connType != conn_types_t::wifi) this->linkLost();
+  }
   if(this->pendingEthConnected) {
     this->pendingEthConnected = false;
     // If the Wifi is connected then drop that connection
@@ -526,9 +536,10 @@ bool Network::connectWiFi(const uint8_t *bssid, const int32_t channel) {
   }
   else if(settings.WIFI.ssid[0] != '\0') {
     if(WiFi.status() == WL_CONNECTED && WiFi.SSID().compareTo(settings.WIFI.ssid) == 0) {
-      // If we are connected to the target SSID then just return.
+      // Déjà associé au bon SSID : GOT_IP ne sera pas renvoyé, la connexion est donc constatée ici.
+      // Attendre la fin du délai de connexion laissait connected() à false indéfiniment.
       this->disconnected = 0;
-      this->_connecting = true;
+      this->pendingWifiConnected = true;
       return true;
     }
     if(this->_connecting) return true;
@@ -649,8 +660,15 @@ bool Network::connecting() {
   if(this->_connecting && elapsed(this->connectStart, CONNECT_TIMEOUT)) this->_connecting = false;
   return this->_connecting; 
 }
-void Network::clearConnecting() { this->_connecting = false; }
-void Network::networkEvent(WiFiEvent_t event) {
+void Network::linkLost() {
+  this->connType = conn_types_t::unset;
+  this->disconnectTime = millis();
+  this->_connecting = false;
+}
+// Exécuté dans la tâche d'événements Wi-Fi : l'état de connexion lu et écrit par loop() n'est pas
+// modifié ici, les événements sont transmis par des drapeaux volatils traités dans processPendingEvents().
+void Network::networkEvent(arduino_event_t *evt) {
+  const arduino_event_id_t event = evt->event_id;
   switch(event) {
     case ARDUINO_EVENT_WIFI_READY:               LOG_DLN("(evt) WiFi interface ready"); break;
     case ARDUINO_EVENT_WIFI_SCAN_DONE:           
@@ -665,10 +683,11 @@ void Network::networkEvent(WiFiEvent_t event) {
     case ARDUINO_EVENT_WIFI_STA_STOP:            LOG_ILN("(evt) WiFi clients stopped"); break;
     case ARDUINO_EVENT_WIFI_STA_CONNECTED:       LOG_ILN("(evt) Connected to WiFi STA access point"); break;
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:    
-      LOG_IF("(evt) Disconnected from WiFi STA access point. Connecting: %d\n", net.connecting());
-      net.connType = conn_types_t::unset;
-      net.disconnectTime = millis();
-      net.clearConnecting();
+      LOG_IF("(evt) Disconnected from WiFi STA access point. Connecting: %d\n", net._connecting);
+      // Déconnexion volontaire (changeAP, nouvelle tentative du core) pendant une connexion en cours :
+      // elle concerne l'ancienne association et ne doit pas interrompre la nouvelle.
+      if(!(net._connecting && evt->event_info.wifi_sta_disconnected.reason == WIFI_REASON_ASSOC_LEAVE))
+        net.pendingWifiLost = true;
       break;
     case ARDUINO_EVENT_WIFI_STA_AUTHMODE_CHANGE: LOG_DLN("(evt) Authentication mode of STA access point has changed"); break;
     case ARDUINO_EVENT_WIFI_STA_GOT_IP:
@@ -685,9 +704,7 @@ void Network::networkEvent(WiFiEvent_t event) {
       break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
       LOG_ILN("(evt) Ethernet Disconnected");
-      net.connType = conn_types_t::unset;
-      net.disconnectTime = millis();
-      net.clearConnecting();
+      net.pendingEthLost = true;
       break;
     case ARDUINO_EVENT_ETH_START:               
       LOG_ILN("(evt) Ethernet Started"); 
@@ -695,7 +712,7 @@ void Network::networkEvent(WiFiEvent_t event) {
       break;
     case ARDUINO_EVENT_ETH_STOP:
       LOG_ILN("(evt) Ethernet Stopped");
-      net.connType = conn_types_t::unset;
+      net.pendingEthLost = true;
       net.ethStarted = false;
       break;
     case ARDUINO_EVENT_WIFI_AP_START:
