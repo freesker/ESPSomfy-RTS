@@ -3783,6 +3783,7 @@ somfy_commands SomfyRemote::transformCommand(somfy_commands cmd) {
   return cmd;
 }
 void SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repeat) {
+  repeat = min(repeat, (uint8_t)SOMFY_MAX_REPEATS);
   uint8_t flags = (this->flags >> 4) & 0x0F;
   if(isWindy > 0) flags |= 0x01;
   if(isSunny > 0) flags |= 0x02;
@@ -3793,6 +3794,7 @@ void SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repe
   this->lastFrame.remoteAddress = this->getRemoteAddress();
   this->lastFrame.repeats = repeat;
   this->lastFrame.bitLength = this->bitLength;
+  if(this->lastFrame.bitLength == 0) this->lastFrame.bitLength = bit_length;
   this->lastFrame.rollingCode = (uint16_t)flags;
   this->lastFrame.encKey = 160; // Sensor commands are always encryption code 160.
   this->lastFrame.cmd = somfy_commands::Sensor;
@@ -3805,7 +3807,8 @@ void SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repe
   LOG_D(this->lastFrame.rollingCode);
   LOG_D(" REPEAT:");
   LOG_DLN(repeat);
-  somfy.sendFrame(this->lastFrame, repeat);
+  // Un volet piloté par GPIO n'a pas d'émetteur RTS : seul le traitement local des drapeaux s'applique.
+  if(this->proto != radio_proto::GP_Relay && this->proto != radio_proto::GP_Remote) somfy.sendFrame(this->lastFrame, repeat);
   somfy.processFrame(this->lastFrame, true);
 }
 void SomfyRemote::sendCommand(somfy_commands cmd) { this->sendCommand(cmd, this->repeats); }
@@ -3890,6 +3893,8 @@ void SomfyRemote::repeatFrame(uint8_t repeat) {
   //somfy.processFrame(this->lastFrame, true);
 }
 void SomfyShadeController::sendFrame(somfy_frame_t &frame, uint8_t repeat) {
+  // Chaque répétition bloque loop() environ 140 ms : même plafond que sendCommand pour tous les appelants.
+  repeat = min(repeat, (uint8_t)SOMFY_MAX_REPEATS);
   somfy.transceiver.beginTransmit();
   byte frm[10];
   uint8_t total = frame.repeats;
