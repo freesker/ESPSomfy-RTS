@@ -236,6 +236,27 @@ void Web::endFilesystemUpload() {
   }
   somfy.commit();
 }
+// Résultat du téléversement qui vient de se terminer, lu une seule fois par le gestionnaire final :
+// les indicateurs sont partagés par toutes les routes d'upload et un succès périmé ne doit pas valoir
+// pour une requête suivante sans fichier (réponse 200 et redémarrage sans rien avoir flashé).
+static bool takeUploadResult(bool *rejected = nullptr) {
+  bool ok = webServer.uploadSuccess;
+  if(rejected) *rejected = webServer.uploadRejected;
+  webServer.uploadSuccess = webServer.uploadRejected = webServer.uploadAuthorized = false;
+  return ok;
+}
+// Ajoute un morceau téléversé à /shades.tmp. Une écriture incomplète (système de fichiers plein)
+// abandonne le transfert : le fichier tronqué est supprimé et les morceaux suivants ignorés.
+static void appendShadesTmp(HTTPUpload &upload) {
+  File fup = LittleFS.open("/shades.tmp", "a");
+  size_t written = fup ? fup.write(upload.buf, upload.currentSize) : 0;
+  fup.close();
+  if(written != upload.currentSize) {
+    LOG_ELN("Error writing /shades.tmp");
+    LittleFS.remove("/shades.tmp");
+    webServer.uploadAuthorized = false;
+  }
+}
 void Web::handleLogin(WebServer &server) {
     StaticJsonDocument<256> doc;
     JsonObject obj = doc.to<JsonObject>();
@@ -1281,9 +1302,10 @@ void Web::begin() {
   });
   server.on("/backup", []() { webServer.handleBackup(server, true); });
   server.on("/restore", HTTP_POST, []() {
+    bool uploaded = takeUploadResult();
     if(!webServer.isAuthenticated(server, true)) return;
     server.sendHeader("Connection", "close");
-    if(!webServer.uploadSuccess) {
+    if(!uploaded) {
       LittleFS.remove("/shades.tmp");
       sendError(server, 400, "No backup file was uploaded");
       return;
@@ -1329,16 +1351,11 @@ void Web::begin() {
         File fup = LittleFS.open("/shades.tmp", "w");
         fup.close();
       }
-      else if (upload.status == UPLOAD_FILE_WRITE) {
-        File fup = LittleFS.open("/shades.tmp", "a");
-        //upload.buf[upload.currentSize] = 0x00;
-        //LOG_D((char *)upload.buf);
-        fup.write(upload.buf, upload.currentSize);
-        fup.close();
-      }
+      else if (upload.status == UPLOAD_FILE_WRITE) appendShadesTmp(upload);
       else if (upload.status == UPLOAD_FILE_END) {
         webServer.uploadSuccess = true;
       }
+      else if (upload.status == UPLOAD_FILE_ABORTED) LittleFS.remove("/shades.tmp"); // le gestionnaire final ne sera pas appelé
 
     });
   server.on("/index.js", []() { webServer.handleStaticFile(server, "/index.js", "text/javascript", STATIC_CACHE_SECONDS); });
@@ -2197,12 +2214,14 @@ void Web::begin() {
     }
     });
   server.on("/updateFirmware", HTTP_POST, []() {
+    bool rejected;
+    bool uploaded = takeUploadResult(&rejected);
     if(!webServer.isAuthenticated(server, true)) return;
-    if(webServer.uploadRejected) {
+    if(rejected) {
       sendError(server, 409, "An update is already in progress");
       return;
     }
-    if(Update.hasError() || !webServer.uploadSuccess) {
+    if(Update.hasError() || !uploaded) {
       sendError(server, 500, "Error updating firmware");
       return;
     }
@@ -2243,6 +2262,7 @@ void Web::begin() {
       esp_task_wdt_reset();
     });
   server.on("/updateShadeConfig", HTTP_POST, []() {
+    bool uploaded = takeUploadResult();
     if(!webServer.isAuthenticated(server, true)) return;
     server.sendHeader("Connection", "close");
     LittleFS.remove("/shades.tmp");
@@ -2250,7 +2270,7 @@ void Web::begin() {
       sendError(server, 409, "Filesystem update in progress");
       return;
     }
-    if(!webServer.uploadSuccess) {
+    if(!uploaded) {
       sendError(server, 400, "Invalid shade configuration file");
       return;
     }
@@ -2266,13 +2286,8 @@ void Web::begin() {
         File fup = LittleFS.open("/shades.tmp", "w");
         fup.close();
       }
-      else if (upload.status == UPLOAD_FILE_WRITE) {
-        File fup = LittleFS.open("/shades.tmp", "a");
-        if(fup) {
-          fup.write(upload.buf, upload.currentSize);
-          fup.close();
-        }
-      }
+      else if (upload.status == UPLOAD_FILE_WRITE) appendShadesTmp(upload);
+      else if (upload.status == UPLOAD_FILE_ABORTED) LittleFS.remove("/shades.tmp"); // le gestionnaire final ne sera pas appelé
       else if (upload.status == UPLOAD_FILE_END) {
         // Le fichier n'est chargé que s'il est valide, puis persisté pour que shades.cfg reflète l'état en mémoire.
         if(somfy.loadShadesFile("/shades.tmp")) {
@@ -2282,13 +2297,15 @@ void Web::begin() {
       }
     });
   server.on("/updateApplication", HTTP_POST, []() {
+    bool rejected;
+    bool uploaded = takeUploadResult(&rejected);
     if(!webServer.isAuthenticated(server, true)) return;
     server.sendHeader("Connection", "close");
-    if(webServer.uploadRejected) {
+    if(rejected) {
       sendError(server, 409, "An update is already in progress");
       return;
     }
-    if(Update.hasError() || !webServer.uploadSuccess) {
+    if(Update.hasError() || !uploaded) {
       sendError(server, 500, "Error updating application");
       return;
     }
