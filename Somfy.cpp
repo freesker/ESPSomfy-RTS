@@ -1139,6 +1139,8 @@ void SomfyShade::checkMovement() {
         else
           if(this->target != 100.0) SomfyRemote::sendCommand(somfy_commands::My, this->repeats);
       }
+      // Cible atteinte : un déplacement interne ultérieur ne doit pas envoyer My.
+      this->settingPos = false;
       this->p_direction(0);
       this->tiltStart = curTime;
       this->startTiltPos = this->currentTiltPos;
@@ -1189,6 +1191,7 @@ void SomfyShade::checkMovement() {
         else
           if(this->target != 0.0) SomfyRemote::sendCommand(somfy_commands::My, this->repeats);
       }
+      this->settingPos = false;
       this->p_direction(0);
       this->tiltStart = curTime;
       this->startTiltPos = this->currentTiltPos;
