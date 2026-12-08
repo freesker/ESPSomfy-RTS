@@ -2182,8 +2182,7 @@ class Somfy {
         if (room.roomId === 0) return;
         let r = _rooms.find(x => x.roomId === room.roomId);
         if (typeof r !== 'undefined' && r.roomId === room.roomId) {
-            _rooms = _rooms.filter(x => x.roomId === room.roomId);
-            this.setRoomsList(_rooms.filter(x => x.roomId !== 0));
+            this.setRoomsList(_rooms.filter(x => x.roomId !== 0 && x.roomId !== room.roomId));
             let rs = document.getElementById('divRoomSelector');
             let ss = document.getElementById('divShadeControls');
             let gs = document.getElementById('divGroupControls');
