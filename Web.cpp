@@ -2608,7 +2608,7 @@ void Web::begin() {
     settings.Ethernet.toJSON(resp);
     resp.endObject();
     resp.beginObject("wifi");
-    settings.WIFI.toJSON(resp);
+    settings.WIFI.toJSON(resp, webServer.hasValidToken(server, true));
     resp.endObject();
     resp.beginObject("ip");
     settings.IP.toJSON(resp);

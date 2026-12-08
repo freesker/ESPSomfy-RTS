@@ -581,7 +581,7 @@ bool WifiSettings::begin() {
 bool WifiSettings::fromJSON(JsonObject &obj) {
   this->parseValueString(obj, "ssid", this->ssid, sizeof(this->ssid));
   this->parseSecretString(obj, "passphrase", this->passphrase, sizeof(this->passphrase));
-  if(obj["apPassphrase"].is<const char*>()) {
+  if(obj["apPassphrase"].is<const char*>() && strcmp(obj["apPassphrase"].as<const char*>(), SECRET_MASK) != 0) {
     const char *ap = obj["apPassphrase"].as<const char*>();
     size_t len = strlen(ap);
     if(len == 0 || (len >= 8 && len <= 63)) strlcpy(this->apPassphrase, ap, sizeof(this->apPassphrase));
@@ -594,16 +594,18 @@ bool WifiSettings::toJSON(JsonObject &obj) {
   obj["ssid"] = this->ssid;
   obj["passphrase"] = strlen(this->passphrase) > 0 ? SECRET_MASK : "";
   obj["hasPassphrase"] = strlen(this->passphrase) > 0;
-  obj["apPassphrase"] = this->apPassphrase;
+  obj["apPassphrase"] = strlen(this->apPassphrase) > 0 ? SECRET_MASK : "";
   obj["roaming"] = this->roaming;
   obj["hidden"] = this->hidden;
   return true;
 }
-void WifiSettings::toJSON(JsonResponse &json) {
+// La clé du point d'accès de secours n'est lisible qu'avec le droit de configuration (showApKey) : en
+// mode « configuration seule », /networksettings répond sans jeton et la masque.
+void WifiSettings::toJSON(JsonResponse &json, bool showApKey) {
   json.addElem("ssid", this->ssid);
   json.addElem("passphrase", strlen(this->passphrase) > 0 ? SECRET_MASK : "");
   json.addElem("hasPassphrase", strlen(this->passphrase) > 0);
-  json.addElem("apPassphrase", this->apPassphrase);
+  json.addElem("apPassphrase", showApKey || strlen(this->apPassphrase) == 0 ? this->apPassphrase : SECRET_MASK);
   json.addElem("roaming", this->roaming);
   json.addElem("hidden", this->hidden);
 }
