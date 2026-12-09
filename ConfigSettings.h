@@ -3,7 +3,7 @@
 #ifndef configsettings_h
 #define configsettings_h
 #include "WResp.h"
-#define FW_VERSION "v2.4.7"
+#define FW_VERSION "v3.0.1"
 #define SECRET_MASK "********"
 enum class conn_types_t : byte {
     unset = 0x00,
