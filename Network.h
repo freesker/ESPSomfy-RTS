@@ -19,10 +19,14 @@ class Network {
   public:
     unsigned long lastWifiScan = 0;
     unsigned long apClientSince = 0;
-    uint32_t ethRetryAt = 0;
+    uint32_t ethFailedAt = 0; // millis() du dernier échec de ETH.begin(), 0 si aucun
+    uint32_t ssdpFailedAt = 0;
+    bool ssdpFailed = false;
     // Posés par le gestionnaire d'événements Wi-Fi (tâche système), consommés par loop().
     volatile bool pendingWifiConnected = false;
     volatile bool pendingEthConnected = false;
+    volatile bool pendingWifiLost = false;
+    volatile bool pendingEthLost = false;
     void processPendingEvents();
     bool apClientStuck();
     bool ethStarted = false;
@@ -34,7 +38,7 @@ class Network {
     conn_types_t connTarget = conn_types_t::unset;
     bool connected();
     bool connecting();
-    void clearConnecting();
+    void linkLost();
     conn_types_t preferredConnType();
     String ssid;
     String mac;
@@ -62,6 +66,6 @@ class Network {
     void emitSockets(uint8_t num);
     void emitHeap(uint8_t num = 255);
     uint32_t getChipId();
-    static void networkEvent(WiFiEvent_t event);
+    static void networkEvent(arduino_event_t *event);
 };
 #endif

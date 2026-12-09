@@ -2,6 +2,10 @@ name: ESPSomfy-RTS
 
 on: [push, pull_request]
 
+# Lecture seule : aucun job de la CI n'écrit dans le dépôt.
+permissions:
+  contents: read
+
 # Les versions ci-dessous doivent rester identiques à celles de release.yaml : la CI compile
 # exactement ce qui est publié (core, bibliothèques, esptool, FQBN).
 env:
@@ -23,7 +27,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Vérifier que la version est unique
         run: |
@@ -34,30 +40,63 @@ jobs:
           test "$APP" = "$FW" || { echo "FW_VERSION (ConfigSettings.h) ne correspond pas à data/appversion"; exit 1; }
           test "$APP" = "$JS" || { echo "appVersion (index.js) ne correspond pas à data/appversion"; exit 1; }
 
-      - name: Analyse statique (cppcheck)
+      - name: Installer cppcheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+
+      - name: Analyse statique (cppcheck, erreurs)
+        # Bloquant : seules les erreurs (déréférencement nul, dépassement de tampon...) font échouer le job.
+        # --language=c++ : sans lui les .h sont lus comme du C et chaque « class » lève une erreur de syntaxe.
+        # -DPROGMEM= etc. : les attributs Arduino/ESP-IDF ne sont pas visibles (en-têtes du core absents) ;
+        # depuis cppcheck 2.19 (ubuntu-latest = 26.04) une macro inconnue est une erreur unknownMacro.
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
-          cppcheck --enable=warning,performance,portability --inline-suppr --std=c++17 \
-            --suppress=missingInclude --suppress=missingIncludeSystem --suppress=unusedFunction \
+          cppcheck --inline-suppr --std=c++17 --language=c++ \
+            --suppress=missingInclude --suppress=missingIncludeSystem \
             --error-exitcode=1 -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 \
-            --quiet *.cpp *.h SomfyController.ino
-        continue-on-error: true
+            -DPROGMEM= -DIRAM_ATTR= -DICACHE_RAM_ATTR= \
+            --quiet ./*.cpp ./*.h ./SomfyController.ino
+
+      - name: Analyse statique (cppcheck, avertissements)
+        # Non bloquant (faux positifs fréquents), mais recopié dans le résumé du job pour rester visible.
+        # duplInheritedMember est écarté : les réglages masquent volontairement les méthodes de BaseSettings.
+        run: |
+          cppcheck --enable=warning,performance,portability --inline-suppr --std=c++17 --language=c++ \
+            --suppress=missingInclude --suppress=missingIncludeSystem --suppress=unusedFunction \
+            --suppress=duplInheritedMember -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 \
+            -DPROGMEM= -DIRAM_ATTR= -DICACHE_RAM_ATTR= \
+            --quiet --template='{file}:{line}: {severity} [{id}] {message}' \
+            ./*.cpp ./*.h ./SomfyController.ino 2> cppcheck.txt
+          cat cppcheck.txt
+          { echo "### cppcheck : $(grep -c . cppcheck.txt) avertissement(s)"; echo '```'; cat cppcheck.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  host-tests:
+    name: Tests hôte (persistance)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ConfigFile (aller-retour et format publié)
+        run: tests/host/run.sh
 
   lint:
     name: Interface web (ESLint, html-validate)
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Lint
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run lint
 
   littlefs:
@@ -66,18 +105,22 @@ jobs:
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout mklittlefs
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: earlephilhower/mklittlefs
           path: mklittlefs
           ref: ${{ env.MKLITTLEFS_VERSION }}
 
       - name: Checkout LittleFS
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: littlefs-project/littlefs
           path: mklittlefs/littlefs
           ref: ${{ env.LITTLEFS_VERSION }}
@@ -92,8 +135,8 @@ jobs:
         run: |
           APP=$(tr -d '[:space:]' < data/appversion)
           rm -rf build/data && mkdir -p build && cp -r data build/data
-          sed -i -E "s/\?v=[0-9A-Za-z.]+/?v=$APP/g" build/data/index.html
-          sed -i -E "s/appVersion = 'v[0-9A-Za-z.]+'/appVersion = 'v$APP'/" build/data/index.js
+          sed -i -E "s/\?v=[0-9A-Za-z.-]+/?v=$APP/g" build/data/index.html
+          sed -i -E "s/appVersion = 'v[0-9A-Za-z.-]+'/appVersion = 'v$APP'/" build/data/index.js
           for f in build/data/index.js build/data/index.html build/data/main.css build/data/widgets.css build/data/icons.css build/data/icon.svg; do gzip -9 -k -n "$f"; done
           ls -la build/data
 
@@ -102,7 +145,7 @@ jobs:
           ./mklittlefs/mklittlefs --create build/data --size 1441792 SomfyController.littlefs.bin
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LittleFS
           path: SomfyController.littlefs.bin
@@ -140,17 +183,18 @@ jobs:
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           path: SomfyController
 
       - name: Get LittleFS
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: LittleFS
 
       - name: Install Python ${{ env.PYTHON_VERSION }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -160,7 +204,7 @@ jobs:
           pip install esptool==${{ env.ESPTOOL_VERSION }}
 
       - name: Install Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
+        uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
         with:
           version: ${{ env.ARDUINO_CLI_VERSION }}
 
@@ -191,7 +235,7 @@ jobs:
             0x290000 SomfyController.littlefs.bin
 
       - name: Upload ${{ matrix.name }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
           path: |

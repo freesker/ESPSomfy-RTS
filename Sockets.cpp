@@ -90,6 +90,10 @@ static bool validateSocketHeader(String name, String value) {
     return true;
   }
   if(!name.equalsIgnoreCase("Origin")) return true;
+  // Le Host retenu ne sert qu'au handshake en cours : il est consommé ici pour qu'un Origin reçu
+  // avant le Host d'un handshake suivant ne soit pas comparé à une valeur périmée.
+  String host = wsHostHeader;
+  wsHostHeader = "";
   int ndx = value.indexOf("://");
   if(ndx < 0) return false;
   String origin = value.substring(ndx + 3);
@@ -98,16 +102,19 @@ static bool validateSocketHeader(String name, String value) {
   int colon = origin.indexOf(':');
   if(colon >= 0) origin = origin.substring(0, colon);
   if(origin.length() == 0) return false;
-  if(wsHostHeader.length() > 0 && origin.equalsIgnoreCase(wsHostHeader)) return true;
+  if(host.length() > 0 && origin.equalsIgnoreCase(host)) return true;
   if(origin.equalsIgnoreCase(settings.hostname) || origin.equalsIgnoreCase(String(settings.hostname) + ".local")) return true;
   if(origin.equals(WiFi.localIP().toString()) || origin.equals(WiFi.softAPIP().toString()) || origin.equals(ETH.localIP().toString())) return true;
-  LOG_EF("Socket rejected: origin %s does not match host %s\n", origin.c_str(), wsHostHeader.c_str());
+  LOG_EF("Socket rejected: origin %s does not match host %s\n", origin.c_str(), host.c_str());
   return false;
 }
 void SocketEmitter::begin() {
   sockServer.onValidateHttpHeader(validateSocketHeader, nullptr, 0);
   sockServer.begin();
-  sockServer.enableHeartbeat(20000, 10000, 3);
+  // Un client disparu sans fermer sa connexion (téléphone sorti du Wi-Fi) remplit le tampon d'émission
+  // TCP, puis chaque écriture vers lui bloque loop() jusqu'à plusieurs secondes : il doit être détecté
+  // et déconnecté vite (environ 20 s au lieu de 50 s avec un ping toutes les 20 s et 3 essais de 10 s).
+  sockServer.enableHeartbeat(10000, 5000, 2);
   sockServer.onEvent(this->wsEvent);
   LOG_DLN("Socket Server Started...");
   //settings.printAvailHeap();

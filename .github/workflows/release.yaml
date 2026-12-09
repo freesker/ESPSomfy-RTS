@@ -18,32 +18,56 @@ env:
   WEB_SOCKET_VERSION: "2.4.0"
 
 jobs:
+  check:
+    name: Cohérence des versions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier que le tag correspond aux versions embarquées
+        # Sans ce contrôle, une release v2.5.0 construite avec FW_VERSION v2.4.7 se croirait toujours
+        # en 2.4.7 et proposerait indéfiniment la mise à jour vers elle-même.
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          APP=$(tr -d '[:space:]' < data/appversion)
+          FW=$(sed -nE 's/^#define FW_VERSION "v([^"]+)"/\1/p' ConfigSettings.h)
+          JS=$(sed -nE "s/^\s*appVersion = 'v([^']+)';/\1/p" data/index.js)
+          echo "tag=$TAG appversion=$APP FW_VERSION=$FW index.js=$JS"
+          test "$TAG" = "$APP" || { echo "Le tag $GITHUB_REF_NAME ne correspond pas à data/appversion"; exit 1; }
+          test "$APP" = "$FW" || { echo "FW_VERSION (ConfigSettings.h) ne correspond pas à data/appversion"; exit 1; }
+          test "$APP" = "$JS" || { echo "appVersion (index.js) ne correspond pas à data/appversion"; exit 1; }
+
   littlefs:
     name: LittleFS
+    needs: [check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-      - name: Get Release
-        id: get_release
-        uses: bruceadams/get-release@v1.3.2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout mklittlefs
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: earlephilhower/mklittlefs
           path: mklittlefs
           ref: ${{ env.MKLITTLEFS_VERSION }}
 
       - name: Checkout LittleFS
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: littlefs-project/littlefs
           path: mklittlefs/littlefs
           ref: ${{ env.LITTLEFS_VERSION }}
@@ -58,8 +82,8 @@ jobs:
         run: |
           APP=$(tr -d '[:space:]' < data/appversion)
           rm -rf build/data && mkdir -p build && cp -r data build/data
-          sed -i -E "s/\?v=[0-9A-Za-z.]+/?v=$APP/g" build/data/index.html
-          sed -i -E "s/appVersion = 'v[0-9A-Za-z.]+'/appVersion = 'v$APP'/" build/data/index.js
+          sed -i -E "s/\?v=[0-9A-Za-z.-]+/?v=$APP/g" build/data/index.html
+          sed -i -E "s/appVersion = 'v[0-9A-Za-z.-]+'/appVersion = 'v$APP'/" build/data/index.js
           for f in build/data/index.js build/data/index.html build/data/main.css build/data/widgets.css build/data/icons.css build/data/icon.svg; do gzip -9 -k -n "$f"; done
           ls -la build/data
 
@@ -68,31 +92,33 @@ jobs:
           ./mklittlefs/mklittlefs --create build/data --size 1441792 SomfyController.littlefs.bin
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LittleFS
           path: SomfyController.littlefs.bin
           retention-days: 5
 
       - name: Upload LittleFS
-        uses: shogo82148/actions-upload-release-asset@v1.7.5
+        uses: shogo82148/actions-upload-release-asset@73f83b114970a3485e1423ecc1fb93d887c9b096 # v1.10.7
         with:
           github_token: ${{ github.token }}
-          upload_url: ${{ steps.get_release.outputs.upload_url }}
+          upload_url: ${{ github.event.release.upload_url }}
           asset_name: SomfyController.littlefs.bin
           asset_path: SomfyController.littlefs.bin
           overwrite: true
 
       - name: LittleFS checksum
-        run: sha256sum SomfyController.littlefs.bin > SomfyController.littlefs.bin.sha256
+        # Le nom ne doit pas contenir « littlefs.bin » : GitOTA reconnaît les assets par sous-chaîne
+        # et prendrait le digest de ce fichier pour celui de l'image LittleFS.
+        run: sha256sum SomfyController.littlefs.bin > SomfyController.littlefs.sha256
 
       - name: Upload LittleFS checksum
-        uses: shogo82148/actions-upload-release-asset@v1.7.5
+        uses: shogo82148/actions-upload-release-asset@73f83b114970a3485e1423ecc1fb93d887c9b096 # v1.10.7
         with:
           github_token: ${{ github.token }}
-          upload_url: ${{ steps.get_release.outputs.upload_url }}
-          asset_name: SomfyController.littlefs.bin.sha256
-          asset_path: SomfyController.littlefs.bin.sha256
+          upload_url: ${{ github.event.release.upload_url }}
+          asset_name: SomfyController.littlefs.sha256
+          asset_path: SomfyController.littlefs.sha256
           overwrite: true
 
   arduino:
@@ -139,24 +165,19 @@ jobs:
             fwname: SomfyController.ino.esp32s3.bin
             obname: SomfyController.onboard.esp32s3.bin
     steps:
-      - name: Get Release
-        id: get_release
-        uses: bruceadams/get-release@v1.3.2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           path: SomfyController
 
       - name: Get LittleFS
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: LittleFS
 
       - name: Install Python ${{ env.PYTHON_VERSION }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -170,7 +191,7 @@ jobs:
           pip install esptool==${{ env.ESPTOOL_VERSION }}
 
       - name: Install Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
+        uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
         with:
           version: ${{ env.ARDUINO_CLI_VERSION }}
 
@@ -201,23 +222,25 @@ jobs:
             0x290000 SomfyController.littlefs.bin
 
       - name: Upload Firmware ${{ matrix.name }}
-        uses: shogo82148/actions-upload-release-asset@v1.7.5
+        uses: shogo82148/actions-upload-release-asset@73f83b114970a3485e1423ecc1fb93d887c9b096 # v1.10.7
         with:
           github_token: ${{ github.token }}
-          upload_url: ${{ steps.get_release.outputs.upload_url }}
+          upload_url: ${{ github.event.release.upload_url }}
           asset_name: ${{ matrix.fwname }}
           asset_path: build${{ matrix.name }}/SomfyController.ino.bin
+          overwrite: true
 
       - name: Firmware checksum ${{ matrix.name }}
-        run: sha256sum build${{ matrix.name }}/SomfyController.ino.bin | sed 's# .*# ${{ matrix.fwname }}#' > ${{ matrix.fwname }}.sha256
+        # Même contrainte : pas de « ino.esp32*.bin » dans le nom, sinon la carte est comptée deux fois.
+        run: sha256sum build${{ matrix.name }}/SomfyController.ino.bin | sed 's# .*# ${{ matrix.fwname }}#' > SomfyController.${{ matrix.board }}.sha256
 
       - name: Upload Firmware checksum ${{ matrix.name }}
-        uses: shogo82148/actions-upload-release-asset@v1.7.5
+        uses: shogo82148/actions-upload-release-asset@73f83b114970a3485e1423ecc1fb93d887c9b096 # v1.10.7
         with:
           github_token: ${{ github.token }}
-          upload_url: ${{ steps.get_release.outputs.upload_url }}
-          asset_name: ${{ matrix.fwname }}.sha256
-          asset_path: ${{ matrix.fwname }}.sha256
+          upload_url: ${{ github.event.release.upload_url }}
+          asset_name: SomfyController.${{ matrix.board }}.sha256
+          asset_path: SomfyController.${{ matrix.board }}.sha256
           overwrite: true
 
       - name: ${{ matrix.name }} Compress Onboard Image
@@ -225,12 +248,12 @@ jobs:
           zip ${{ matrix.obname }}.zip ./${{ matrix.obname }}
 
       - name: Upload Onboard ${{ matrix.name }}
-        uses: shogo82148/actions-upload-release-asset@v1.7.5
+        uses: shogo82148/actions-upload-release-asset@73f83b114970a3485e1423ecc1fb93d887c9b096 # v1.10.7
         # env:
         #  GITHUB_TOKEN: ${{ github.token }}
         with:
           github_token: ${{ github.token }}
-          upload_url: ${{ steps.get_release.outputs.upload_url }}
+          upload_url: ${{ github.event.release.upload_url }}
           asset_name: ${{ matrix.obname }}.zip
           asset_path: ${{ matrix.obname }}.zip
           overwrite: true

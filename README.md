@@ -18,6 +18,38 @@ This software uses a couple of readily available hardware components.  These inc
 # ESPSomfy RTS Device Updates
 If you are here looking for how to install the latest software on your device. The wiki for instructions on how to do this is located here. [Updating ESPSomfy RTS](https://github.com/rstrouse/ESPSomfy-RTS/wiki/Updating-ESPSomfy-RTS)
 
+# Changes in this fork
+This fork hardens the firmware and the web interface. A few behaviors differ from what the upstream wiki describes.
+
+## Fallback hotspot passphrase
+When the device cannot join its network it opens a fallback hotspot named after its host name (`ESPSomfy RTS` by default).
+* On a new device, with no network configured yet, the hotspot is open so that onboarding works as before.
+* Once a network is configured, the hotspot is protected by a WPA2 passphrase of 12 random characters generated on the first boot.
+
+Write this passphrase down before you need it. It is shown in Settings > Network > Adapter, field `Fallback Hotspot Passphrase`, where you can also replace it (8 to 63 characters). It is also printed on the serial console at boot in Wi-Fi mode (`Fallback hotspot passphrase: ...`) and whenever the protected hotspot opens.
+
+## Security and online updates
+* When a PIN or a password is set in Settings > System > Security, the web API and the socket interface require the token obtained when logging in.
+* Online updates are only downloaded over HTTPS from GitHub hosts, with certificate verification against a few pinned root certificates. Each binary is checked against the SHA-256 digest that GitHub publishes for the release asset when one is available. The update check still targets the releases of [rstrouse/ESPSomfy-RTS](https://github.com/rstrouse/ESPSomfy-RTS/releases).
+
+## Building and checking
+The CI builds with arduino-cli, the esp32 core 2.0.17 and fixed library versions (see `env` in `.github/workflows/ci.yaml`). The sketch must sit in a folder named `SomfyController`:
+```
+arduino-cli core install esp32:esp32@2.0.17
+arduino-cli lib install ArduinoJson@6.21.5 PubSubClient@2.8.0 SmartRC-CC1101-Driver-Lib@2.5.7 WebSockets@2.4.0
+arduino-cli compile --fqbn esp32:esp32:esp32wrover:PartitionScheme=default,FlashMode=qio,FlashFreq=80 ./SomfyController
+```
+The application partition (1,310,720 bytes) is about 99 % full: check the size reported by the compiler after every change.
+
+The web interface (`data/`) is checked with ESLint and html-validate, and the persistence code with host tests:
+```
+npm install && npm run lint
+tests/host/run.sh
+```
+
+## Releases
+A release tag `vX.Y.Z` must match `data/appversion`, `FW_VERSION` in `ConfigSettings.h` and `appVersion` in `data/index.js`. The release workflow refuses to build when they differ.
+
 # Functionality
 After you get this up and running you will have the ability to interact with your shades using the built-in web interface, socket interface, and MQTT.  There is also a full [Home Assistant integration](https://github.com/rstrouse/ESPSomfy-RTS-HA) that can be installed through HACS that can control your shades remotely and provide automations.
 

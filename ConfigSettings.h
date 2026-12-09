@@ -81,7 +81,7 @@ class WifiSettings: BaseSettings {
     bool begin();
     bool fromJSON(JsonObject &obj);
     bool toJSON(JsonObject &obj);
-    void toJSON(JsonResponse &json);
+    void toJSON(JsonResponse &json, bool showApKey = false);
     String mapEncryptionType(int type);
     bool ssidExists(const char *ssid);
     void printNetworks();
@@ -170,6 +170,7 @@ class MQTTSettings: BaseSettings {
     void toJSON(JsonResponse &json);
     bool fromJSON(JsonObject &obj);
 };
+bool validHostname(const char *name);
 class ConfigSettings: BaseSettings {
   public:
     static void printAvailHeap();

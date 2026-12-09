@@ -5,6 +5,7 @@
 #include "Utils.h"
 #include "ConfigSettings.h"
 #include "SSDP.h"
+#include "Network.h"
 
 
 #define SSDP_PORT         1900
@@ -15,6 +16,7 @@
 //#define DEBUG_SSDP Serial
 //#define DEBUG_SSDP_PACKET Serial
 extern ConfigSettings settings;
+extern Network net;
 
 static const char _ssdp_uuid_template[] PROGMEM = "C2496952-5610-47E6-A968-2FC1%02X%02X%02X%02X";
 static const char _ssdp_serial_number_template[] PROGMEM = "ESP32-%02x%02x%02x";
@@ -183,6 +185,7 @@ bool SSDPClass::begin() {
   return true;
 }
 void SSDPClass::end() { 
+  this->isStarted = false; // Même sans serveur connecté : sinon loop() ne relançait jamais begin().
   if(!this->_server || !this->_server.connected()) return; // server isn't connected nothing to do
   #ifdef DEBUG_SSDP
   DEBUG_SSDP.printf(PSTR("SSDP end ...\n "));
@@ -361,19 +364,10 @@ void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
 }
 IPAddress SSDPClass::localIP()
 {
-    // Make sure we don't get a null IPAddress.
-    tcpip_adapter_ip_info_t ip;
-    if (WiFi.getMode() == WIFI_STA) {
-        if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_STA, &ip)) {
-            return IPAddress();
-        }
-    } else if (WiFi.getMode() == WIFI_OFF) {
-        if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_ETH, &ip)) {
-            return IPAddress();
-        }
-    }
-    return IPAddress(ip.ip.addr);
-}    
+    // Adresse de l'interface active. Le test sur WiFi.getMode() ne couvrait ni AP ni AP_STA (point
+    // d'accès de secours maintenu pour un client) et renvoyait alors une structure non initialisée.
+    return net.connType == conn_types_t::ethernet ? ETH.localIP() : WiFi.localIP();
+}
 void SSDPClass::_sendResponse(IPAddress addr, uint16_t port, UPNPDeviceType *d, const char *st, response_types_t responseType) {
   char buffer[1460];
   IPAddress ip = this->localIP();
@@ -692,10 +686,9 @@ void SSDPClass::_processRequest(AsyncUDPPacket &p) {
       this->_printPacket(&pkt);
       #endif
       // UPnP impose une réponse unicast vers l'émetteur du M-SEARCH, différée de MX secondes au plus.
-      if(pkt.type == MULTICAST) 
-        this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root, pkt.mx);
-      else 
-        this->_sendResponse(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root);
+      // Une requête unicast passe aussi par la file (délai nul) : la réponse est construite dans loop(),
+      // pas dans la tâche AsyncUDP dont la pile est réduite et qui partagerait m_usn avec les NOTIFY.
+      this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root, pkt.type == MULTICAST ? pkt.mx : 0);
     }
     else {
       UPNPDeviceType *dev = nullptr;
@@ -710,11 +703,7 @@ void SSDPClass::_processRequest(AsyncUDPPacket &p) {
         this->_printPacket(&pkt);
         DEBUG_SSDP.println("--------------   ACCEPT   --------------------");
         #endif
-        if(pkt.type == MULTICAST)
-          this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root, pkt.mx);
-        else {
-          this->_sendResponse(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root);
-        }
+        this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root, pkt.type == MULTICAST ? pkt.mx : 0);
       }
     }
   }

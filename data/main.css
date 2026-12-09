@@ -17,10 +17,11 @@ body {
 
 :root {
     /* Cyan de la marque pour les aplats ; ses déclinaisons foncées pour le texte et les boutons
-       (contraste AA : #00bcd4 sur #eee ne donnait que 1,98:1). */
+       (contraste AA : #00bcd4 sur #eee ne donnait que 1,98:1, sur blanc 2,3:1).
+       --accent-text : 4,8:1 sur #eee ; --accent-button : 4,5:1 sous un texte blanc. */
     --accent: #00bcd4;
-    --accent-text: #007c8c;
-    --accent-button: #0097a7;
+    --accent-text: #00737f;
+    --accent-button: #00838f;
     --text-muted: #5f6b76;
 }
 h1 {
@@ -197,7 +198,7 @@ input[type=text]:focus {
 
 button[type=button],
 button[type=submit] {
-    background: #00bcd4;
+    background: var(--accent-button);
     border: none;
     border-radius: 30px;
     color: #ffffff;
@@ -303,7 +304,7 @@ div.instructions {
         padding-bottom: 3px;
         display: inline-block;
         border-bottom: 1px solid #00bcd4;
-        color: #00bcd4;
+        color: var(--accent-text);
         cursor:pointer;
     }
         .tab-container > span.selected {
@@ -382,7 +383,7 @@ div.wifiSignal {
     padding-right: 10px;
 }
     #divAps div.wifiSignal:hover {
-        background: #00bcd4;
+        background: var(--accent-button);
         color: white;
     }
     div.wifiSignal > span {
@@ -792,7 +793,7 @@ div.frame-header {
     border-top-right-radius:5px;
     position: relative;
     font-size: 12px;
-    background: #00bcd4;
+    background: var(--accent-button);
     width: 100%;
     color:white;
     padding-top:4px;

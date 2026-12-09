@@ -98,84 +98,63 @@ bool ConfigFile::readString(char *buff, size_t len) {
   if(!this->file) return false;
   memset(buff, 0x00, len);
   uint16_t i = 0;
-  while(i < len - 1) { // dernier octet réservé au terminateur
-    uint8_t val;
-    if(this->file.read(&val, 1) == 1) {
-      switch(val) {
-        case CFG_REC_END:
-        case CFG_VALUE_SEP:
-          _rtrim(buff);
-          return true;
-      }
-      buff[i++] = val;
-      if(i == len - 1) {
-        _rtrim(buff);
-        return true;
-      }
+  uint8_t val;
+  // Le séparateur qui suit le champ doit toujours être consommé, même tampon plein : writeString écrit
+  // len-1 caractères puis le séparateur. Les caractères en trop sont ignorés (terminateur préservé).
+  while(this->file.read(&val, 1) == 1) {
+    if(val == CFG_REC_END || val == CFG_VALUE_SEP) {
+      _rtrim(buff);
+      return true;
     }
-    else 
-      return false;
+    if(i < len - 1) buff[i++] = val;
   }
-  _rtrim(buff);
-  return true;
+  return false;
 }
-bool ConfigFile::skipValue(size_t len) {
+bool ConfigFile::skipValue() {
   if(!this->file) return false;
   uint8_t quotes = 0;
-  uint8_t j = 0;
-  while(j < len) {
-    uint8_t val;
-    j++;
-    if(this->file.read(&val, 1) == 1) {
-      switch(val) {
-        case CFG_VALUE_SEP:
-          if(quotes >= 2 || quotes == 0) return true;
-          break;
-        case CFG_REC_END:
-          return true;
-        case CFG_TOK_QUOTE:
-          quotes++;
-          break;
-      }
+  uint8_t val;
+  // Comme readVarString : on va jusqu'au séparateur hors guillemets. Une borne en caractères s'arrêtait
+  // avant le guillemet fermant et le séparateur d'une chaîne de longueur maximale (len + 2 caractères).
+  while(this->file.read(&val, 1) == 1) {
+    switch(val) {
+      case CFG_VALUE_SEP:
+        if(quotes != 1) return true;
+        break;
+      case CFG_REC_END:
+        return true;
+      case CFG_TOK_QUOTE:
+        quotes++;
+        break;
     }
-    else return false;
   }
-  return true;
+  return false;
 }
 bool ConfigFile::readVarString(char *buff, size_t len) {
   if(!this->file) return false;
   memset(buff, 0x00, len);
   uint8_t quotes = 0;
   uint16_t i = 0;
-  uint16_t j = 0;
-  while(j < len + 2) { // les deux guillemets ne comptent pas dans la longueur utile
-    uint8_t val;
-    j++;
-    if(this->file.read(&val, 1) == 1) {
-      switch(val) {
-        case CFG_VALUE_SEP:
-          if(quotes >= 2) {
-            _rtrim(buff);
-            return true;
-          }
-          break;
-        case CFG_REC_END:
+  uint8_t val;
+  // Lecture jusqu'au séparateur hors guillemets (ou fin d'enregistrement), même tampon plein : une
+  // valeur de pleine longueur laissait sinon le guillemet fermant et le séparateur dans le flux.
+  while(this->file.read(&val, 1) == 1) {
+    switch(val) {
+      case CFG_VALUE_SEP:
+        if(quotes != 1) {
+          _rtrim(buff);
           return true;
-        case CFG_TOK_QUOTE:
-          quotes++;
-          continue;
-      }
-      buff[i++] = val;
-      if(i == len - 1) {
-        _rtrim(buff);
+        }
+        break;
+      case CFG_REC_END:
         return true;
-      }
+      case CFG_TOK_QUOTE:
+        quotes++;
+        continue;
     }
-    else 
-      return false;
+    if(i < len - 1) buff[i++] = val;
   }
-  _rtrim(buff);
-  return true;
+  return false;
 }
 
 bool ConfigFile::writeString(const char *val, size_t len, const char tok) {
@@ -195,12 +174,14 @@ bool ConfigFile::writeString(const char *val, size_t len, const char tok) {
 }
 bool ConfigFile::writeVarString(const char *val, const char tok) {
   if(!this->isOpen()) return false;
-  int slen = strlen(val);
-  this->writeChar(CFG_TOK_QUOTE);
-  if(slen > 0) if(this->file.write((uint8_t *)val, slen) != slen) return false;
-  this->writeChar(CFG_TOK_QUOTE);
-  if(tok != CFG_TOK_NONE) return this->writeChar(tok);
-  return true;
+  // Le guillemet et la fin de ligne délimitent les champs : ils sont remplacés (sans changer la longueur,
+  // qui entre dans la taille d'enregistrement de l'en-tête) pour ne pas désynchroniser la relecture.
+  bool ok = this->writeChar(CFG_TOK_QUOTE);
+  for(const char *p = val; *p; p++)
+    ok = this->writeChar(*p == CFG_TOK_QUOTE || *p == CFG_REC_END ? '_' : *p) && ok;
+  ok = this->writeChar(CFG_TOK_QUOTE) && ok;
+  if(tok != CFG_TOK_NONE) ok = this->writeChar(tok) && ok;
+  return ok;
 }
 bool ConfigFile::writeChar(const char val) {
   if(!this->isOpen()) return false;
@@ -489,6 +470,7 @@ bool ShadeConfigFile::validate() {
       //uint32_t pos = this->file.position();
       if(!this->seekChar(CFG_REC_END)) {
         LOG_EF("Failed to find the repeater record end %d\n", recs);
+        return false;
       }
       recs++;
       
@@ -527,8 +509,10 @@ bool ShadeConfigFile::restoreFile(SomfyShadeController *s, const char *filename,
     if(opened) this->end();
     return false;
   }
-  s->configLoaded = true;
   if(opts.shades) {
+    // Seule une restauration des volets lève la garde de commit() : un shades.cfg invalide ne doit pas
+    // être écrasé par une configuration vide après une restauration des seuls réglages.
+    s->configLoaded = true;
     LOG_ILN("Restoring Rooms...");
     for(uint8_t i = 0; i < this->header.roomRecords; i++) {
       this->readRoomRecord(&s->rooms[i]);
@@ -603,8 +587,11 @@ bool ShadeConfigFile::restoreFile(SomfyShadeController *s, const char *filename,
   if(opts.shades) s->commit();
   if(opts.transceiver)
   {
-    this->readTransRecord(s->transceiver.config);
-    s->transceiver.save();
+    // Réglages radio enregistrés en NVS seulement : le redémarrage qui suit la restauration les
+    // applique, la radio en service n'est pas reconfigurée dans le handler HTTP.
+    transceiver_config_t cfg = s->transceiver.config;
+    this->readTransRecord(cfg);
+    cfg.save();
   }
   if(opts.settings || opts.network) settings.save();
   if(opts.settings) settings.NTP.save();
@@ -621,7 +608,8 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
     uint32_t startPos = this->file.position();
     if(opts.network) {
       LOG_DLN("Reading network settings from file...");
-      settings.connType = static_cast<conn_types_t>(this->readUInt8(static_cast<uint8_t>(conn_types_t::unset)));
+      const uint8_t ctype = this->readUInt8(static_cast<uint8_t>(conn_types_t::unset));
+      if(ctype <= static_cast<uint8_t>(conn_types_t::ap)) settings.connType = static_cast<conn_types_t>(ctype);
       settings.IP.dhcp = this->readBool(true);
       char ip[24];
       this->readVarString(ip, sizeof(ip));
@@ -636,13 +624,13 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
       settings.IP.dns2.fromString(ip);
     }
     else {
-      this->skipValue(4); // connType
-      this->skipValue(6); // dhcp flag
-      this->skipValue(24); // ip
-      this->skipValue(24); // gateway
-      this->skipValue(24); // subnet
-      this->skipValue(24); // dns1
-      this->skipValue(24); // dns2
+      this->skipValue(); // connType
+      this->skipValue(); // dhcp flag
+      this->skipValue(); // ip
+      this->skipValue(); // gateway
+      this->skipValue(); // subnet
+      this->skipValue(); // dns1
+      this->skipValue(); // dns2
     }
     if(this->header.version >= 22) {
       if(opts.mqtt) {
@@ -654,12 +642,12 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
         this->readVarString(settings.MQTT.discoTopic, sizeof(settings.MQTT.discoTopic));
       }
       else {
-        this->skipValue(sizeof(settings.MQTT.protocol));
-        this->skipValue(sizeof(settings.MQTT.hostname));
-        this->skipValue(6); // Port
-        this->skipValue(6); // pubDisco
-        this->skipValue(sizeof(settings.MQTT.rootTopic));
-        this->skipValue(sizeof(settings.MQTT.discoTopic));
+        this->skipValue(); // protocol
+        this->skipValue(); // hostname
+        this->skipValue(); // Port
+        this->skipValue(); // pubDisco
+        this->skipValue(); // rootTopic
+        this->skipValue(); // discoTopic
       }
     }
     // Now lets check to see if we are the same board.  If we are then we will restore
@@ -683,22 +671,34 @@ bool ShadeConfigFile::readNetRecord(restore_options_t &opts) {
   }
   return true;
 }
+// Valeurs du fichier contrôlées comme celles reçues en JSON : une broche absente de la puce (sauvegarde
+// d'un autre SoC, fichier modifié) ou un réglage hors des plages du CC1101 garde la valeur courante.
+static uint8_t restorePin(uint8_t pin, uint8_t current, bool output) {
+  if(validGPIO(pin, output)) return pin;
+  LOG_EF("Invalid GPIO %u in backup, keeping %u\n", pin, current);
+  return current;
+}
+static float restoreRange(float val, float current, float lo, float hi) {
+  return (val >= lo && val <= hi) ? val : current;
+}
 bool ShadeConfigFile::readTransRecord(transceiver_config_t &cfg) {
   if(this->header.transRecordSize > 0) {
     uint32_t startPos = this->file.position();
     LOG_DLN("Reading Transceiver settings from file...");
     cfg.enabled = this->readBool(false);
     cfg.proto = static_cast<radio_proto>(this->readUInt8(0));
-    cfg.type = this->readUInt8(56);
-    cfg.SCKPin = this->readUInt8(cfg.SCKPin);
-    cfg.CSNPin = this->readUInt8(cfg.CSNPin);
-    cfg.MOSIPin = this->readUInt8(cfg.MOSIPin);
-    cfg.MISOPin = this->readUInt8(cfg.MISOPin);
-    cfg.TXPin = this->readUInt8(cfg.TXPin);
-    cfg.RXPin = this->readUInt8(cfg.RXPin);
-    cfg.frequency = this->readFloat(cfg.frequency);
-    cfg.rxBandwidth = this->readFloat(cfg.rxBandwidth);
-    cfg.deviation = this->readFloat(cfg.deviation);
+    const uint8_t type = this->readUInt8(56);
+    if(type == 56 || type == 80) cfg.type = type;
+    cfg.SCKPin = restorePin(this->readUInt8(cfg.SCKPin), cfg.SCKPin, true);
+    cfg.CSNPin = restorePin(this->readUInt8(cfg.CSNPin), cfg.CSNPin, true);
+    cfg.MOSIPin = restorePin(this->readUInt8(cfg.MOSIPin), cfg.MOSIPin, true);
+    cfg.MISOPin = restorePin(this->readUInt8(cfg.MISOPin), cfg.MISOPin, false);
+    cfg.TXPin = restorePin(this->readUInt8(cfg.TXPin), cfg.TXPin, true);
+    cfg.RXPin = restorePin(this->readUInt8(cfg.RXPin), cfg.RXPin, false);
+    float freq = this->readFloat(cfg.frequency);
+    if(validFrequency(freq)) cfg.frequency = freq;
+    cfg.rxBandwidth = restoreRange(this->readFloat(cfg.rxBandwidth), cfg.rxBandwidth, 58.03f, 812.5f);
+    cfg.deviation = restoreRange(this->readFloat(cfg.deviation), cfg.deviation, 1.58f, 380.85f);
     cfg.txPower = this->readInt8(cfg.txPower);  
     if(this->file.position() != startPos + this->header.transRecordSize) {
       LOG_DLN("Reading to end of transceiver record");
@@ -714,7 +714,9 @@ bool ShadeConfigFile::readSettingsRecord() {
     LOG_DLN("Reading settings from file...");
     char ver[24];
     this->readVarString(ver, sizeof(ver));
-    this->readVarString(settings.hostname, sizeof(settings.hostname));
+    char host[sizeof(settings.hostname)];
+    this->readVarString(host, sizeof(host));
+    if(validHostname(host)) strcpy(settings.hostname, host);
     this->readVarString(settings.NTP.ntpServer, sizeof(settings.NTP.ntpServer));
     this->readVarString(settings.NTP.posixZone, sizeof(settings.NTP.posixZone));
     settings.ssdpBroadcast = this->readBool(false);
@@ -735,6 +737,7 @@ bool ShadeConfigFile::readGroupRecord(SomfyGroup *group) {
   this->readString(group->name, sizeof(group->name));
   group->proto = static_cast<radio_proto>(this->readUInt8(0));
   group->bitLength = this->readUInt8(56);
+  if(group->bitLength != 56 && group->bitLength != 80) group->bitLength = 0; // 0 : longueur du transceiver
   if(this->header.version == 23) group->lastRollingCode = this->readUInt16(0);
   uint8_t lsd = 0;
   memset(group->linkedShades, 0x00, sizeof(group->linkedShades));
@@ -803,6 +806,7 @@ bool ShadeConfigFile::readShadeRecord(SomfyShade *shade) {
     shade->tiltType = static_cast<tilt_types>(this->readUInt8(0));
   if(this->header.version > 6) shade->proto = static_cast<radio_proto>(this->readUInt8(0));
   if(this->header.version > 1) shade->bitLength = this->readUInt8(56);
+  if(shade->bitLength != 56 && shade->bitLength != 80) shade->bitLength = 0; // 0 : longueur du transceiver
   shade->upTime = this->readUInt32(shade->upTime);
   shade->downTime = this->readUInt32(shade->downTime);
   shade->tiltTime = this->readUInt32(shade->tiltTime);
@@ -1050,4 +1054,3 @@ bool ShadeConfigFile::writeTransRecord(transceiver_config_t &cfg) {
   this->writeInt8(cfg.txPower, CFG_REC_END);
   return true;
 }
-bool ShadeConfigFile::exists() { return LittleFS.exists("/shades.cfg"); }

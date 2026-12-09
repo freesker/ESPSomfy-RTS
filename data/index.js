@@ -14,6 +14,7 @@ var errors = [
     { code: -10, desc: "Pin setting in use for Transceiver.  Output pins cannot be re-used." },
     { code: -11, desc: "Pin setting in use for Ethernet Adapter.  Output pins cannot be re-used." },
     { code: -12, desc: "Pin setting in use on another motor.  Output pins cannot be re-used." },
+    { code: -14, desc: "Invalid radio data (bit length, protocol, shade type or tilt type)." },
     { code: -21, desc: "Git Update: Flash write failed." },
     { code: -22, desc: "Git Update: Flash erase failed." },
     { code: -23, desc: "Git Update: Flash read failed." },
@@ -29,7 +30,13 @@ var errors = [
     { code: -40, desc: "Git Download: Http Error." },
     { code: -41, desc: "Git Download: Buffer Allocation Error." },
     { code: -42, desc: "Git Download: Download Connection Error." },
-    { code: -43, desc: 'Git Download: Timeout Error.' }
+    { code: -43, desc: 'Git Download: Timeout Error.' },
+    { code: -44, desc: "Git Download: Update cancelled." },
+    { code: -45, desc: "Git Download: Redirected to an unauthorized host." },
+    { code: -46, desc: "Git Download: Too many redirects." },
+    { code: -47, desc: "Git Download: Unauthorized host." },
+    { code: -48, desc: "Git Download: Unreadable GitHub response." },
+    { code: -49, desc: "Git Download: Invalid SHA-256 digest or digest could not be verified." }
 ]
 document.oncontextmenu = (event) => {
     if (event.target && event.target.tagName.toLowerCase() === 'input' && (event.target.type.toLowerCase() === 'text' || event.target.type.toLowerCase() === 'password'))
@@ -96,12 +103,11 @@ Number.prototype.fmt = function (format, empty) {
     if (isNaN(this)) return empty || '';
     if (typeof format === 'undefined') return this.toString();
     let isNegative = this < 0;
-    let tok = ['#', '0'];
     let pfx = '', sfx = '', fmt = format.replace(/[^#\.0\,]/g, '');
     let dec = fmt.lastIndexOf('.') > 0 ? fmt.length - (fmt.lastIndexOf('.') + 1) : 0,
         fw = '', fd = '', vw = '', vd = '', rw = '', rd = '';
     let val = String(Math.abs(this).round(dec));
-    let ret = '', commaChar = ',', decChar = '.';
+    let commaChar = ',', decChar = '.';
     for (var i = 0; i < format.length; i++) {
         let c = format.charAt(i);
         if (c === '#' || c === '0' || c === '.' || c === ',')
@@ -129,7 +135,6 @@ Number.prototype.fmt = function (format, empty) {
         fd = fmt.substring(fmt.lastIndexOf('.') + 1);
         vw = val.substring(0, val.lastIndexOf('.'));
         vd = val.substring(val.lastIndexOf('.') + 1);
-        let ds = val.substring(val.lastIndexOf('.'), val.length);
         for (let i = 0; i < fd.length; i++) {
             if (fd.charAt(i) === '#' && vd.charAt(i) !== '0') {
                 rd += vd.charAt(i);
@@ -257,6 +262,10 @@ function handleUnauthorized(status) {
         security.authUser();
     }
 }
+// Signale l'échec d'une commande ; un 401 ramène déjà l'écran de connexion.
+function commandError(err) {
+    if (err && err.htmlError !== 401) ui.serviceError(err);
+}
 // Variante « promesse » de getJSONSync pour enchaîner les chargements avec await.
 function getJSONAsync(url, cb) {
     return new Promise((resolve) => {
@@ -300,7 +309,9 @@ function getJSONSync(url, cb) {
     let overlay = ui.waitMessage(document.getElementById('divContainer'));
     let xhr = new XMLHttpRequest();
     xhr.responseType = 'json';
+    // L'overlay est retiré avant le callback : une exception dans celui-ci ne doit pas bloquer l'interface.
     xhr.onload = () => {
+        if (typeof overlay !== 'undefined') overlay.remove();
         let status = xhr.status;
         if (status !== 200) {
             let err = xhr.response || {};
@@ -313,17 +324,16 @@ function getJSONSync(url, cb) {
         else {
             cb(null, xhr.response);
         }
-        if (typeof overlay !== 'undefined') overlay.remove();
     };
     
     xhr.onerror = (evt) => {
+        if (typeof overlay !== 'undefined') overlay.remove();
         let err = {
             htmlError: xhr.status || 500,
             service: `GET ${url}`
         };
         if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
         cb(err, null);
-        if (typeof overlay !== 'undefined') overlay.remove();
     };
     xhr.onabort = (evt) => {
         console.log('Aborted');
@@ -332,76 +342,6 @@ function getJSONSync(url, cb) {
     xhr.open('GET', baseUrl.length > 0 ? `${baseUrl}${url}` : url, true);
     xhr.setRequestHeader('apikey', security.apiKey);
     xhr.send();
-}
-function getText(url, cb) {
-    let xhr = new XMLHttpRequest();
-    console.log({ get: url });
-    xhr.open('GET', baseUrl.length > 0 ? `${baseUrl}${url}` : url, true);
-    xhr.setRequestHeader('apikey', security.apiKey);
-    xhr.responseType = 'text';
-    xhr.onload = () => {
-        let status = xhr.status;
-        if (status !== 200) {
-            let err = xhr.response || {};
-            err.htmlError = status;
-            err.service = `GET ${url}`;
-            if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-            cb(err, null);
-        }
-        else
-            cb(null, xhr.response);
-    };
-    xhr.onerror = (evt) => {
-        let err = {
-            htmlError: xhr.status || 500,
-            service: `GET ${url}`
-        };
-        if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-        cb(err, null);
-    };
-    xhr.send();
-}
-function postJSONSync(url, data, cb) {
-    let overlay = ui.waitMessage(document.getElementById('divContainer'));
-    try {
-        let xhr = new XMLHttpRequest();
-        console.log({ post: url, data: data });
-        let fd = new FormData();
-        for (let name in data) {
-            fd.append(name, data[name]);
-        }
-        xhr.open('POST', baseUrl.length > 0 ? `${baseUrl}${url}` : url, true);
-        xhr.responseType = 'json';
-        xhr.setRequestHeader('Accept', 'application/json');
-        xhr.setRequestHeader('apikey', security.apiKey);
-        xhr.onload = () => {
-            let status = xhr.status;
-            console.log(xhr);
-            if (status !== 200) {
-                let err = xhr.response || {};
-                err.htmlError = status;
-                err.service = `POST ${url}`;
-                err.data = data;
-                if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-                cb(err, null);
-            }
-            else {
-                cb(null, xhr.response);
-            }
-            overlay.remove();
-        };
-        xhr.onerror = (evt) => {
-            console.log(xhr);
-            let err = {
-                htmlError: xhr.status || 500,
-                service: `POST ${url}`
-            };
-            if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
-            cb(err, null);
-            overlay.remove();
-        };
-        xhr.send(fd);
-    } catch (err) { ui.serviceError(document.getElementById('divContainer'), err); }
 }
 function putJSON(url, data, cb) {
     let xhr = new XMLHttpRequest();
@@ -419,6 +359,7 @@ function putJSON(url, data, cb) {
             err.service = `PUT ${url}`;
             err.data = data;
             if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
+            handleUnauthorized(status);
             cb(err, null);
         }
         else {
@@ -448,6 +389,7 @@ function putJSONSync(url, data, cb) {
         xhr.setRequestHeader('Accept', 'application/json');
         xhr.setRequestHeader('apikey', security.apiKey);
         xhr.onload = () => {
+            overlay.remove();
             let status = xhr.status;
             if (status !== 200) {
                 let err = xhr.response || {};
@@ -455,14 +397,15 @@ function putJSONSync(url, data, cb) {
                 err.service = `PUT ${url}`;
                 err.data = data;
                 if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
+                handleUnauthorized(status);
                 cb(err, null);
             }
             else {
                 cb(null, xhr.response);
             }
-            overlay.remove();
         };
         xhr.onerror = (evt) => {
+            overlay.remove();
             console.log(xhr);
             let err = {
                 htmlError: xhr.status || 500,
@@ -470,14 +413,14 @@ function putJSONSync(url, data, cb) {
             };
             if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
             cb(err, null);
-            overlay.remove();
         };
         xhr.send(JSON.stringify(data));
-    } catch (err) { ui.serviceError(document.getElementById('divContainer'), err); }
+    } catch (err) { overlay.remove(); ui.serviceError(document.getElementById('divContainer'), err); }
 }
 var socket;
 var tConnect = null;
 var sockIsOpen = false;
+var sockAccepted = false; // Le serveur a envoyé « Connected » : jeton accepté.
 var connecting = false;
 var connects = 0;
 var connectFailed = 0;
@@ -495,10 +438,31 @@ async function initSockets() {
     let host = window.location.protocol === 'file:' ? hst : window.location.hostname;
     try {
         const wsProto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-        const wsAuth = security.apiKey ? `?apikey=${encodeURIComponent(security.apiKey)}` : '';
+        const sockKey = security.apiKey;
+        const wsAuth = sockKey ? `?apikey=${encodeURIComponent(sockKey)}` : '';
+        sockAccepted = false;
         socket = new WebSocket(`${wsProto}://${host}:8080/${wsAuth}`);
         socket.onmessage = (evt) => {
-            if (evt.data.startsWith('42')) {
+            if (evt.data === 'Connected') {
+                // Le serveur accepte le handshake puis déconnecte si le jeton est refusé : les données ne
+                // sont rechargées qu'une fois la connexion confirmée.
+                sockAccepted = true;
+                connects++;
+                if (general.reloadApp) {
+                    general.reload();
+                }
+                else {
+                    (async () => {
+                        ui.clearErrors();
+                        await general.loadGeneral();
+                        await wifi.loadNetwork();
+                        await somfy.loadSomfy();
+                        await mqtt.loadMQTT();
+                        if (ui.isConfigOpen()) socket.send('join:0');
+                    })();
+                }
+            }
+            else if (evt.data.startsWith('42')) {
                 let ndx = evt.data.indexOf(',');
                 let eventName = evt.data.substring(3, ndx);
                 let data = evt.data.substring(ndx + 1, evt.data.length - 1);
@@ -546,8 +510,12 @@ async function initSockets() {
                             somfy.procRoomAdded(msg);
                             break;
                         case 'shadeRemoved':
-                            break;
                         case 'shadeAdded':
+                            somfy.refreshList('shades');
+                            break;
+                        case 'groupRemoved':
+                        case 'groupAdded':
+                            somfy.refreshList('groups');
                             break;
                         case 'ethernet':
                             wifi.procEthernet(msg);
@@ -574,7 +542,6 @@ async function initSockets() {
             console.log({ msg: 'open', evt: evt });
             sockIsOpen = true;
             connecting = false;
-            connects++;
             connectFailed = 0;
             let wms = document.getElementsByClassName('socket-wait');
             for (let i = 0; i < wms.length; i++) {
@@ -583,26 +550,17 @@ async function initSockets() {
             let errs = document.getElementsByClassName('socket-error');
             for (let i = 0; i < errs.length; i++)
                 errs[i].remove();
-            if (general.reloadApp) {
-                general.reload();
-            }
-            else {
-                (async () => {
-                    ui.clearErrors();
-                    await general.loadGeneral();
-                    await wifi.loadNetwork();
-                    await somfy.loadSomfy();
-                    await mqtt.loadMQTT();
-                    if (ui.isConfigOpen()) socket.send('join:0');
-
-                    //await general.init();
-                    //await somfy.init();
-                    //await mqtt.init();
-                    //await wifi.init();
-                })();
-            }
         };
         socket.onclose = (evt) => {
+            let rejected = sockIsOpen && !sockAccepted;
+            sockIsOpen = false;
+            if (rejected && sockKey === security.apiKey && security.type !== 0 && (security.permissions & 0x01) !== 0x01) {
+                // Jeton refusé : inutile de se reconnecter en boucle, login() relancera le socket.
+                console.log({ msg: 'socket rejected', evt: evt });
+                connecting = false;
+                handleUnauthorized(401);
+                return;
+            }
             wifi.procWifiStrength({ ssid: '', channel: -1, strength: -100 });
             wifi.procEthernet({ connected: false, speed: 0, fullduplex: false });
             if (document.getElementsByClassName('socket-wait').length === 0)
@@ -649,6 +607,7 @@ async function initSockets() {
         console.log({
             msg: 'Websocket connection error', err: err
         });
+        connecting = false; // Sinon initSockets() sortirait aussitôt à chaque nouvelle tentative.
         tConnect = setTimeout(async () => { await reopenSocket(); }, 5000);
     }
 }
@@ -657,6 +616,7 @@ async function reopenSocket() {
     tConnect = null;
     await initSockets();
 }
+/* exported init */ // Appelée par index.html.
 async function init() {
     await security.init();
     general.init();
@@ -670,6 +630,8 @@ function esc(val) {
     if (val === null || typeof val === 'undefined') return '';
     return String(val).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// Longueur en octets UTF-8 : les tampons du firmware (name[21]...) comptent des octets, pas des caractères.
+function utf8Len(val) { return new Blob([val]).size; }
 class UIBinder {
     setValue(el, val) {
         if (el instanceof HTMLInputElement) {
@@ -1056,6 +1018,7 @@ class UIBinder {
     selectTab(elTab) {
         for (let tab of elTab.parentElement.children) {
             if (tab.classList.contains('selected')) tab.classList.remove('selected');
+            tab.setAttribute('aria-selected', tab === elTab);
             document.getElementById(tab.getAttribute('data-grpid')).style.display = 'none';
         }
         if (!elTab.classList.contains('selected')) elTab.classList.add('selected');
@@ -1204,7 +1167,6 @@ class Security {
     apiKey = '';
     permissions = 0;
     async init() {
-        let fld = document.getElementById('divUnauthenticated').querySelector('.pin-digit[data-bind="security.pin.d0"]');
         document.getElementById('divUnauthenticated').querySelector('.pin-digit[data-bind="login.pin.d3"]').addEventListener('digitentered', (evt) => {
             security.login();
         });
@@ -1286,7 +1248,7 @@ class Security {
                 if (log.success) {
                     this.apiKey = log.apiKey;
                     this.authenticated = true;
-                    if (typeof socket === 'undefined' || !socket) (async () => { await initSockets(); })();
+                    if (!sockIsOpen) (async () => { await reopenSocket(); })();
                     document.getElementById('divUnauthenticated').style.display = 'none';
                     document.getElementById('divAuthenticated').style.display = '';
                     document.getElementById('divContainer').setAttribute('data-auth', true);
@@ -1312,17 +1274,6 @@ class General {
         if (sockIsOpen && ui.isConfigOpen()) socket.send('join:0');
         ui.toElement(document.getElementById('divSystemSettings'), { general: { hostname: 'ESPSomfyRTS', username: '', password: '', posixZone: 'UTC0', ntpServer: 'pool.ntp.org' } });
         this.initialized = true;
-    }
-    getCookie(cname) {
-        let n = cname + '=';
-        let cookies = document.cookie.split(';');
-        console.log(cookies);
-        for (let i = 0; i < cookies.length; i++) {
-            let c = cookies[i];
-            while (c.charAt(0) === ' ') c = c.substring(0);
-            if (c.indexOf(n) === 0) return c.substring(n.length, c.length);
-        }
-        return '';
     }
     reload() {
         let addMetaTag = (name, content) => {
@@ -1507,8 +1458,8 @@ class General {
             ui.errorMessage('Invalid Host Name').querySelector('.sub-message').innerHTML = 'The host name must only include numbers, letters, or dash.';
             valid = false;
         }
-        if (valid && obj.hostname.length > 32) {
-            ui.errorMessage('Invalid Host Name').querySelector('.sub-message').innerHTML = 'The maximum Host Name length is 32 characters.';
+        if (valid && obj.hostname.length > 31) {
+            ui.errorMessage('Invalid Host Name').querySelector('.sub-message').innerHTML = 'The maximum Host Name length is 31 characters.';
             valid = false;
         }
         if (valid && typeof obj.ntpServer === 'string' && obj.ntpServer.length > 64) {
@@ -1620,6 +1571,10 @@ class General {
                 else if (objApiKey && objApiKey.apiKey) {
                     security.apiKey = objApiKey.apiKey;
                     security.authenticated = true;
+                    // Garder le type et les permissions en phase sans attendre un rechargement.
+                    security.type = sec.type;
+                    security.permissions = sec.permissions;
+                    document.getElementById('divContainer').setAttribute('data-securitytype', sec.type);
                 }
             });
         });
@@ -1786,7 +1741,7 @@ class Wifi {
     }
     selectSSID(el) {
         let obj = {
-            name: el.querySelector('span.ssid').innerHTML,
+            name: el.querySelector('span.ssid').textContent,
             encryption: el.getAttribute('data-encryption'),
             strength: parseInt(el.getAttribute('data-strength'), 10),
             channel: parseInt(el.getAttribute('data-channel'), 10)
@@ -1856,6 +1811,11 @@ class Wifi {
         let pnl = document.getElementById('divNetAdapter');
         let obj = ui.fromElement(pnl);
         obj.connType = obj.ethernet.hardwired ? (obj.ethernet.wirelessFallback ? 3 : 2) : 1;
+        // Le firmware ignore sans erreur une clé de 1 à 7 caractères et une clé vide ouvre le hotspot.
+        if (obj.wifi && !/^[\x20-\x7e]{8,63}$/.test(obj.wifi.apPassphrase || '')) {
+            ui.errorMessage('Invalid Passphrase').querySelector('.sub-message').innerHTML = 'The fallback hotspot passphrase must be 8 to 63 ASCII characters.';
+            return;
+        }
         console.log(obj);
         if (obj.connType >= 2) {
             let boardType = this.ethBoardTypes.find(elem => obj.ethernet.boardType === elem.val);
@@ -1920,6 +1880,7 @@ class Wifi {
         putJSON('/connectwifi', obj, (err, response) => {
             overlay.remove();
             document.getElementById('btnConnectWiFi').classList.remove('disabled');
+            commandError(err);
             console.log(response);
 
         });
@@ -1949,6 +1910,7 @@ var wifi = new Wifi();
 class Somfy {
     initialized = false;
     frames = [];
+    tRefresh = {};
     shadeTypes = [
         { type: 0, name: 'Roller Shade', ico: 'icss-window-shade', lift: true, sun: true, fcmd: true, fpos: true },
         { type: 1, name: 'Blind', ico: 'icss-window-blind', lift: true, tilt: true, sun: true, fcmd: true, fpos: true },
@@ -2016,7 +1978,6 @@ class Somfy {
     }
     saveRadio() {
         let valid = true;
-        let getIntValue = (fld) => { return parseInt(document.getElementById(fld).value, 10); };
         let trans = ui.fromElement(document.getElementById('divTransceiverSettings')).transceiver;
         // Check to make sure we have a trans type.
         if (typeof trans.config.type === 'undefined' || trans.config.type === '' || trans.config.type === 'none') {
@@ -2078,7 +2039,9 @@ class Somfy {
     }
     procFrequencyScan(scan) {
         //console.log(scan);
-        let div = this.scanFrequency();
+        // L'événement est diffusé à tous les clients : seul celui qui a ouvert la fenêtre de scan l'affiche.
+        let div = document.getElementById('divScanFrequency');
+        if (!div) return;
         let spanTestFreq = document.getElementById('spanTestFreq');
         let spanTestRSSI = document.getElementById('spanTestRSSI');
         let spanBestFreq = document.getElementById('spanBestFreq');
@@ -2164,17 +2127,15 @@ class Somfy {
         let r = _rooms.find(x => x.roomId === room.roomId);
         if (typeof r === 'undefined' || !r) {
             _rooms.push(room);
-            _rooms.sort((a, b) => { return a.sortOrder - b.sortOrder });
-            this.setRoomsList(_rooms);
+            // setRoomsList rajoute elle-même la pièce « Home » (id 0).
+            this.setRoomsList(_rooms.filter(x => x.roomId !== 0));
         }
     }
     procRoomRemoved(room) {
         if (room.roomId === 0) return;
         let r = _rooms.find(x => x.roomId === room.roomId);
         if (typeof r !== 'undefined' && r.roomId === room.roomId) {
-            _rooms = _rooms.filter(x => x.roomId === room.roomId);
-            _rooms.sort((a, b) => { return a.sortOrder - b.sortOrder });
-            this.setRoomsList(_rooms);
+            this.setRoomsList(_rooms.filter(x => x.roomId !== 0 && x.roomId !== room.roomId));
             let rs = document.getElementById('divRoomSelector');
             let ss = document.getElementById('divShadeControls');
             let gs = document.getElementById('divGroupControls');
@@ -2234,7 +2195,7 @@ class Somfy {
             divCfg += '</div>';
             divOpts += `<option value="${room.roomId}">${esc(room.name)}</option>`;
             _rooms.push(room);
-            divCtl += `<div class='room-row' data-roomid="${room.roomId}" onclick="somfy.selectRoom(${room.roomId});event.stopPropagation();">${room.name}</div>`;
+            divCtl += `<div class='room-row' data-roomid="${room.roomId}" onclick="somfy.selectRoom(${room.roomId});event.stopPropagation();">${esc(room.name)}</div>`;
         }
         document.getElementById('divRoomSelector').style.display = rooms.length === 0 ? 'none' : '';
         document.getElementById('divRoomSelector-list').innerHTML = divCtl;
@@ -2328,12 +2289,12 @@ class Somfy {
             divCtl += `<span class="shadectl-mypos"><label class="my-pos"></label><span class="my-pos">${shade.myPos === -1 ? '---' : shade.myPos + '%'}</span><label class="my-pos-tilt"></label><span class="my-pos-tilt">${shade.myTiltPos === -1 ? '---' : shade.myTiltPos + '%'}</span >`;
             divCtl += '</div>';
             divCtl += `<div class="shadectl-buttons" data-shadeType="${shade.shadeType}">`;
-            divCtl += `<div class="button-light cmd-button" data-cmd="light" data-shadeid="${shade.shadeId}" data-on="${shade.flags & 0x08 ? 'true' : 'false'}" style="${!shade.light ? 'display:none' : ''}"><i class="icss-lightbuld-c"></i><i class="icss-lightbulb-o"></i></div>`;
-            divCtl += `<div class="button-sunflag cmd-button" data-cmd="sunflag" data-shadeid="${shade.shadeId}" data-on="${shade.flags & 0x01 ? 'true' : 'false'}" style="${!shade.sunSensor ? 'display:none' : ''}"><i class="icss-sun-c"></i><i class="icss-sun-o"></i></div>`;
+            divCtl += `<div class="button-light cmd-button" role="button" tabindex="0" aria-label="light" data-cmd="light" data-shadeid="${shade.shadeId}" data-on="${shade.flags & 0x08 ? 'true' : 'false'}" style="${!shade.light ? 'display:none' : ''}"><i class="icss-lightbuld-c"></i><i class="icss-lightbulb-o"></i></div>`;
+            divCtl += `<div class="button-sunflag cmd-button" role="button" tabindex="0" aria-label="sun flag" data-cmd="sunflag" data-shadeid="${shade.shadeId}" data-on="${shade.flags & 0x01 ? 'true' : 'false'}" style="${!shade.sunSensor ? 'display:none' : ''}"><i class="icss-sun-c"></i><i class="icss-sun-o"></i></div>`;
             divCtl += `<div class="button-outline cmd-button" role="button" tabindex="0" aria-label="up" data-cmd="up" data-shadeid="${shade.shadeId}"><i class="icss-somfy-up"></i></div>`;
-            divCtl += `<div class="button-outline cmd-button my-button" data-cmd="my" data-shadeid="${shade.shadeId}" style="font-size:2em;padding:10px;"><span>my</span></div>`;
+            divCtl += `<div class="button-outline cmd-button my-button" role="button" tabindex="0" data-cmd="my" data-shadeid="${shade.shadeId}" style="font-size:2em;padding:10px;"><span>my</span></div>`;
             divCtl += `<div class="button-outline cmd-button" role="button" tabindex="0" aria-label="down" data-cmd="down" data-shadeid="${shade.shadeId}"><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>`;
-            divCtl += `<div class="button-outline cmd-button toggle-button" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="toggle" data-shadeid="${shade.shadeId}"><i class="icss-somfy-toggle" style="margin-top:-4px;"></i></div>`;
+            divCtl += `<div class="button-outline cmd-button toggle-button" role="button" tabindex="0" aria-label="toggle" style="width:127px;text-align:center;border-radius:33%;font-size:2em;padding:10px;" data-cmd="toggle" data-shadeid="${shade.shadeId}"><i class="icss-somfy-toggle" style="margin-top:-4px;"></i></div>`;
             divCtl += '</div></div>';
             divCtl += '</div>';
             let opt = document.createElement('option');
@@ -2541,7 +2502,10 @@ class Somfy {
                     if (elDrag === items[i]) curr = i;
                 }
                 if (curr !== end) {
-                    this.before(elDrag);
+                    // Vers le bas on se place après la cible, ce qui permet d'atteindre la dernière position.
+                    if (curr < end) this.after(elDrag);
+                    else this.before(elDrag);
+                    items = list.querySelectorAll(itemclass);
                     changed = true;
                 }
             }
@@ -2564,6 +2528,7 @@ class Somfy {
             if (changed && typeof onChanged === 'function') {
                 onChanged(list);
             }
+            changed = false;
             this.classList.remove('dragging');
         };
         [].forEach.call(items, (item) => {
@@ -2645,10 +2610,10 @@ class Somfy {
                 }
                 divCtl += '</div></div>';
                 divCtl += `<div class="groupctl-buttons">`;
-                divCtl += `<div class="button-sunflag cmd-button" data-cmd="sunflag" data-groupid="${group.groupId}" data-on="${group.flags & 0x20 ? 'true' : 'false'}" style="${!group.sunSensor ? 'display:none' : ''}"><i class="icss-sun-c"></i><i class="icss-sun-o"></i></div>`;
-                divCtl += `<div class="button-outline cmd-button" data-cmd="up" data-groupid="${group.groupId}"><i class="icss-somfy-up"></i></div>`;
-                divCtl += `<div class="button-outline cmd-button my-button" data-cmd="my" data-groupid="${group.groupId}" style="font-size:2em;padding:10px;"><span>my</span></div>`;
-                divCtl += `<div class="button-outline cmd-button" data-cmd="down" data-groupid="${group.groupId}"><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>`;
+                divCtl += `<div class="button-sunflag cmd-button" role="button" tabindex="0" aria-label="sun flag" data-cmd="sunflag" data-groupid="${group.groupId}" data-on="${group.flags & 0x01 ? 'true' : 'false'}" style="${!group.sunSensor ? 'display:none' : ''}"><i class="icss-sun-c"></i><i class="icss-sun-o"></i></div>`;
+                divCtl += `<div class="button-outline cmd-button" role="button" tabindex="0" aria-label="up" data-cmd="up" data-groupid="${group.groupId}"><i class="icss-somfy-up"></i></div>`;
+                divCtl += `<div class="button-outline cmd-button my-button" role="button" tabindex="0" data-cmd="my" data-groupid="${group.groupId}" style="font-size:2em;padding:10px;"><span>my</span></div>`;
+                divCtl += `<div class="button-outline cmd-button" role="button" tabindex="0" aria-label="down" data-cmd="down" data-groupid="${group.groupId}"><i class="icss-somfy-down" style="margin-top:-4px;"></i></div>`;
                 divCtl += '</div></div>';
                 let opt = document.createElement('option');
                 opt.textContent = group.name;
@@ -2794,6 +2759,7 @@ class Somfy {
         putJSON('/setMyPosition', { shadeId: shadeId, pos: pos, tilt: tilt }, (err, response) => {
             this.closeShadePositioners();
             overlay.remove();
+            commandError(err);
             console.log(response);
         });
     }
@@ -2844,7 +2810,7 @@ class Somfy {
         let flags = document.querySelectorAll(`.button-sunflag[data-groupid="${state.groupId}"]`);
         for (let i = 0; i < flags.length; i++) {
             flags[i].style.display = state.sunSensor ? '' : 'none';
-            flags[i].setAttribute('data-on', state.flags & 0x20 === 0x20 ? 'true' : 'false');
+            flags[i].setAttribute('data-on', (state.flags & 0x01) === 0x01 ? 'true' : 'false');
         }
     }
     procShadeState(state) {
@@ -2864,7 +2830,7 @@ class Somfy {
         let flags = document.querySelectorAll(`.button-sunflag[data-shadeid="${state.shadeId}"]`);
         for (let i = 0; i < flags.length; i++) {
             flags[i].style.display = state.sunSensor ? '' : 'none';
-            flags[i].setAttribute('data-on', state.flags & 0x01 === 0x01 ? 'true' : 'false');
+            flags[i].setAttribute('data-on', (state.flags & 0x01) === 0x01 ? 'true' : 'false');
 
         }
         let divs = document.querySelectorAll(`.somfyShadeCtl[data-shadeid="${state.shadeId}"]`);
@@ -2892,8 +2858,12 @@ class Somfy {
         //console.log(frame);
         document.getElementById('spanRssi').innerHTML = frame.rssi;
         document.getElementById('spanFrameCount').innerHTML = parseInt(document.getElementById('spanFrameCount').innerHTML, 10) + 1;
-        let lnk = document.getElementById('divLinking');
-        if (lnk) {
+        // Seule une trame valide est liée, et une seule fois : une télécommande en émet une salve
+        // et la fenêtre n'est retirée qu'à la réponse du serveur.
+        let lnk = frame.valid ? document.getElementById('divLinking') || document.getElementById('divLinkRepeater') : null;
+        if (lnk && lnk.dataset.linking) lnk = null;
+        if (lnk) lnk.dataset.linking = 'true';
+        if (lnk && lnk.id === 'divLinking') {
             let obj = {
                 shadeId: parseInt(lnk.dataset.shadeid, 10),
                 remoteAddress: frame.address,
@@ -2904,18 +2874,16 @@ class Somfy {
                 console.log(shade);
                 overlay.remove();
                 lnk.remove();
-                this.setLinkedRemotesList(shade);
+                if (err) ui.serviceError(err);
+                else this.setLinkedRemotesList(shade);
             });
         }
-        else {
-            lnk = document.getElementById('divLinkRepeater');
-            if (lnk) {
-                putJSONSync(`/linkRepeater`, {address:frame.address}, (err, repeaters) => {
-                    lnk.remove();
-                    if (err) ui.serviceError(err);
-                    else this.setRepeaterList(repeaters);
-                });
-            }
+        else if (lnk) {
+            putJSONSync(`/linkRepeater`, {address:frame.address}, (err, repeaters) => {
+                lnk.remove();
+                if (err) ui.serviceError(err);
+                else this.setRepeaterList(repeaters);
+            });
         }
         let frames = document.getElementById('divFrames');
         let row = document.createElement('div');
@@ -2923,9 +2891,6 @@ class Somfy {
         row.setAttribute('data-valid', frame.valid);
         // The socket is not sending the current date so we will snag the current receive date from
         // the browser.
-        let fnFmtDate = (dt) => {
-            return `${(dt.getMonth() + 1).fmt('00')}/${dt.getDate().fmt('00')} ${dt.getHours().fmt('00')}:${dt.getMinutes().fmt('00')}:${dt.getSeconds().fmt('00')}.${dt.getMilliseconds().fmt('000')}`;
-        };
         let fnFmtTime = (dt) => {
             return `${dt.getHours().fmt('00')}:${dt.getMinutes().fmt('00')}:${dt.getSeconds().fmt('00')}.${dt.getMilliseconds().fmt('000')}`;
         };
@@ -3238,8 +3203,8 @@ class Somfy {
         let roomId = parseInt(document.getElementById('spanRoomId').innerText, 10);
         let obj = ui.fromElement(document.getElementById('somfyRoom'));
         let valid = true;
-        if (valid && (typeof obj.name !== 'string' || obj.name === '' || obj.name.length > 20)) {
-            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the room between 1 and 20 characters.');
+        if (valid && (typeof obj.name !== 'string' || obj.name === '' || utf8Len(obj.name) > 20)) {
+            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the room between 1 and 20 characters (accented letters and symbols count as 2 to 4).');
             valid = false;
         }
         if (valid) {
@@ -3277,8 +3242,8 @@ class Somfy {
             ui.errorMessage(document.getElementById('divSomfySettings'), 'The remote address must be a number between 1 and 16777215.  This number must be unique for all shades.');
             valid = false;
         }
-        if (valid && (typeof obj.name !== 'string' || obj.name === '' || obj.name.length > 20)) {
-            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the shade between 1 and 20 characters.');
+        if (valid && (typeof obj.name !== 'string' || obj.name === '' || utf8Len(obj.name) > 20)) {
+            ui.errorMessage(document.getElementById('divSomfySettings'), 'You must provide a name for the shade between 1 and 20 characters (accented letters and symbols count as 2 to 4).');
             valid = false;
         }
         if (valid && (isNaN(obj.upTime) || obj.upTime < 1 || obj.upTime > 4294967295)) {
@@ -3338,8 +3303,11 @@ class Somfy {
             else {
                 obj.shadeId = shadeId;
                 putJSONSync('/saveShade', obj, (err, shade) => {
-                    if (err) ui.serviceError(err);
-                    else this.updateShadeList();
+                    if (err) {
+                        ui.serviceError(err);
+                        return;
+                    }
+                    this.updateShadeList();
                     console.log(shade);
                     let ico = document.getElementById('icoShade');
                     let tilt = ico.parentElement.querySelector('i.icss-window-tilt');
@@ -3363,8 +3331,8 @@ class Somfy {
             ui.errorMessage('The remote address must be a number between 1 and 16777215.  This number must be unique for all shades.');
             valid = false;
         }
-        if (valid && (typeof obj.name !== 'string' || obj.name === '' || obj.name.length > 20)) {
-            ui.errorMessage('You must provide a name for the shade between 1 and 20 characters.');
+        if (valid && (typeof obj.name !== 'string' || obj.name === '' || utf8Len(obj.name) > 20)) {
+            ui.errorMessage('You must provide a name for the group between 1 and 20 characters (accented letters and symbols count as 2 to 4).');
             valid = false;
         }
         if (valid) {
@@ -3431,6 +3399,18 @@ class Somfy {
             }
         });
     }
+    // Volet ou groupe ajouté/supprimé (éventuellement par un autre client) : relit la liste en arrière-plan,
+    // une seule fois par rafale d'événements.
+    refreshList(kind) {
+        clearTimeout(this.tRefresh[kind]);
+        this.tRefresh[kind] = setTimeout(() => {
+            getJSON(`/${kind}`, (err, list) => {
+                if (err) console.log(err);
+                else if (kind === 'shades') this.setShadesList(list);
+                else this.setGroupsList(list);
+            });
+        }, 500);
+    }
     updateRepeatList() {
         getJSONSync('/repeaters', (err, repeaters) => {
             if (err) {
@@ -3478,7 +3458,8 @@ class Somfy {
                     let prompt = ui.promptMessage(`Are you sure you want to delete this shade?`, () => {
                         ui.clearErrors();
                         putJSONSync('/deleteShade', { shadeId: shadeId }, (err, shade) => {
-                            this.updateShadeList();
+                            if (err) commandError(err);
+                            else this.updateShadeList();
                             prompt.remove;
                         });
                     });
@@ -3519,7 +3500,7 @@ class Somfy {
     sendPairCommand(shadeId) {
         putJSON('/pairShade', { shadeId: shadeId }, (err, shade) => {
             if (err) {
-                console.log(err);
+                commandError(err);
             }
             else {
                 console.log(shade);
@@ -3627,10 +3608,7 @@ class Somfy {
         let overlay = typeof div === 'undefined' ? undefined : ui.waitMessage(div);
         putJSONSync('/setPaired', obj, (err, shade) => {
             if (overlay) overlay.remove();
-            if (err) {
-                console.log(err);
-                ui.errorMessage(err.message);
-            }
+            if (err) ui.serviceError(err);
             else if (div) {
                 console.log(shade);
                 this.showEditShade(true);
@@ -3782,6 +3760,7 @@ class Somfy {
             if (typeof repeat === 'number') obj.repeat = parseInt(repeat);
         }
         putJSON('/shadeCommand', obj, (err, shade) => {
+            commandError(err);
             if (typeof cb === 'function') cb(err, shade);
         });
     }
@@ -3816,7 +3795,16 @@ class Somfy {
             if (typeof cb === 'function') cb(err, group);
         });
     }
-    sendVRCommand(el) {
+    sendVRCommand(el, evt) {
+        // Au doigt ou au stylet, pointerdown part avant que le navigateur sache si le geste
+        // est un défilement : on attend pointerup, remplacé par pointercancel en cas de défilement.
+        if (evt && evt.pointerType && evt.pointerType !== 'mouse') {
+            let fnUp = () => { el.removeEventListener('pointercancel', fnCancel); this.sendVRCommand(el); };
+            let fnCancel = () => { el.removeEventListener('pointerup', fnUp); };
+            el.addEventListener('pointerup', fnUp, { once: true });
+            el.addEventListener('pointercancel', fnCancel, { once: true });
+            return;
+        }
         let pnl = document.getElementById('divVirtualRemote');
         let dd = pnl.querySelector('#selVRMotor');
         let opt = dd.selectedOptions[0];
@@ -3871,6 +3859,7 @@ class Somfy {
         if (isNaN(parseInt(command, 10))) obj.command = command;
         if (typeof repeat === 'number') obj.repeat = parseInt(repeat);
         putJSON('/groupCommand', obj, (err, group) => {
+            commandError(err);
             if (typeof cb === 'function') cb(err, group);
         });
     }
@@ -3878,10 +3867,12 @@ class Somfy {
         console.log(`Sending Tilt command ${shadeId}-${command}`);
         if (isNaN(parseInt(command, 10)))
             putJSON('/tiltCommand', { shadeId: shadeId, command: command }, (err, shade) => {
+                commandError(err);
                 if (typeof cb === 'function') cb(err, shade);
             });
         else
             putJSON('/tiltCommand', { shadeId: shadeId, target: parseInt(command, 10) }, (err, shade) => {
+                commandError(err);
                 if (typeof cb === 'function') cb(err, shade);
             });
     }
@@ -3915,7 +3906,7 @@ class Somfy {
     linkGroupShade(groupId) {
         let div = document.createElement('div');
         let html = `<div id="divLinkGroup" class="inst-overlay wizard" data-type="link-shade" data-groupid="${groupId}" data-stepid="1">`;
-        html += '<div style="width:100%;text-align:center;font-weight:bold;"><div style="padding:10px;display:inline-block;width:100%;color:#00bcd4;border-radius:5px;border-top-right-radius:17px;border-top-left-radius:17px;background:white;"><div>ADD SHADE TO GROUP</div><div id="divGroupName" style="font-size:14px;"></div></div></div>';
+        html += '<div style="width:100%;text-align:center;font-weight:bold;"><div style="padding:10px;display:inline-block;width:100%;color:var(--accent-text);border-radius:5px;border-top-right-radius:17px;border-top-left-radius:17px;background:white;"><div>ADD SHADE TO GROUP</div><div id="divGroupName" style="font-size:14px;"></div></div></div>';
 
         html += '<div class="wizard-step" data-stepid="1">';
         html += '<p style="font-size:14px;">This wizard will walk you through the steps required to add shades into a group.  Follow all instructions at each step until the shade is added to the group.</p>';
@@ -4000,6 +3991,7 @@ class Somfy {
             let prompt = ui.promptMessage('Confirm Motor Response', () => {
                 putJSONSync('/linkToGroup', { groupId: groupId, shadeId: obj.shadeId }, (err, group) => {
                     console.log(group);
+                    if (err) return ui.serviceError(err);
                     somfy.setLinkedShadesList(group);
                     this.updateGroupList();
                 });
@@ -4039,7 +4031,7 @@ class Somfy {
     unlinkGroupShade(groupId, shadeId) {
         let div = document.createElement('div');
         let html = `<div id="divUnlinkGroup" class="inst-overlay wizard" data-type="link-shade" data-groupid="${groupId}" data-stepid="1">`;
-        html += '<div style="width:100%;text-align:center;font-weight:bold;"><div style="padding:10px;display:inline-block;width:100%;color:#00bcd4;border-radius:5px;border-top-right-radius:17px;border-top-left-radius:17px;background:white;"><div>REMOVE SHADE FROM GROUP</div><div id="divGroupName" style="font-size:14px;"></div></div></div>';
+        html += '<div style="width:100%;text-align:center;font-weight:bold;"><div style="padding:10px;display:inline-block;width:100%;color:var(--accent-text);border-radius:5px;border-top-right-radius:17px;border-top-left-radius:17px;background:white;"><div>REMOVE SHADE FROM GROUP</div><div id="divGroupName" style="font-size:14px;"></div></div></div>';
 
         html += '<div class="wizard-step" data-stepid="1">';
         html += '<p style="font-size:14px;">This wizard will walk you through the steps required to remove a shade from a group.  Follow all instructions at each step until the shade is removed from the group.</p>';
@@ -4087,13 +4079,13 @@ class Somfy {
         });
         let btnUnpairFromGroup = div.querySelector('#btnUnpairFromGroup');
         btnUnpairFromGroup.addEventListener('click', (evt) => {
-            let obj = ui.fromElement(div);
             putJSONSync('/groupCommand', { groupId: groupId, command: 'prog', repeat: 1 }, (err, shade) => {
                 if (err) ui.serviceError(err);
                 else {
                     let prompt = ui.promptMessage('Confirm Motor Response', () => {
                         putJSONSync('/unlinkFromGroup', { groupId: groupId, shadeId: shadeId }, (err, group) => {
                             console.log(group);
+                            if (err) return ui.serviceError(err);
                             somfy.setLinkedShadesList(group);
                             this.updateGroupList();
                         });
@@ -4149,7 +4141,8 @@ class Somfy {
 
                 console.log(shade);
                 prompt.remove();
-                this.setLinkedRemotesList(shade);
+                if (err) ui.serviceError(err);
+                else this.setLinkedRemotesList(shade);
             });
 
         });
@@ -4349,7 +4342,6 @@ class Firmware {
     initialized = false;
     init() { this.initialized = true; }
     isMobile() {
-        let agt = navigator.userAgent.toLowerCase();
         return /Android|iPhone|iPad|iPod|BlackBerry|BB|PlayBook|IEMobile|Windows Phone|Kindle|Silk|Opera Mini/i.test(navigator.userAgent);
     }
     async backup() {
@@ -4388,6 +4380,7 @@ class Firmware {
                     err.service = `GET /backup`;
                     if (typeof err.desc === 'undefined') err.desc = xhr.statusText || httpStatusText[xhr.status || 500];
                     console.log('Done');
+                    handleUnauthorized(status);
                     reject(err);
                 }
                 else {
@@ -4411,6 +4404,7 @@ class Firmware {
                 reject({ htmlError: xhr.status, service: 'GET /backup' });
             };
             xhr.open('GET', baseUrl.length > 0 ? `${baseUrl}/backup` : '/backup', true);
+            xhr.setRequestHeader('apikey', security.apiKey);
             xhr.send();
         });
     }
@@ -4554,7 +4548,7 @@ class Firmware {
 
         let obj = ui.fromElement(div);
         console.log(obj);
-        putJSONSync(`/downloadFirmware?ver=${obj.version}`, {}, (err, ver) => {
+        putJSONSync(`/downloadFirmware?ver=${encodeURIComponent(obj.version)}`, {}, (err, ver) => {
             if (err) ui.serviceError(err);
             else {
                 general.reloadApp = true;
@@ -4597,8 +4591,9 @@ class Firmware {
                 html += `<div class="field-group" style="text-align:center;">`;
                 html += `<select id="selVersion" data-bind="version" style="width:70%;font-size:2em;color:white;text-align-last:center;" onchange="firmware.gitReleaseSelected(document.getElementById('divGitInstall'));">`
                 for (let i = 0; i < rel.releases.length; i++) {
-                    if (rel.releases[i].hwVersions.length === 0 || rel.releases[i].hwVersions.indexOf(chip) >= 0)
-                        html += `<option style="text-align:left;font-size:.5em;color:black;" data-prerelease="${rel.releases[i].preRelease}" value="${rel.releases[i].version.name}">${rel.releases[i].name}${rel.releases[i].preRelease ? ' - Pre' : ''}</option>`
+                    // hwVersions est une liste « 32,s2,s3 » ; l'ESP32 classique a un chipModel vide.
+                    if (rel.releases[i].hwVersions.length === 0 || rel.releases[i].hwVersions.split(',').includes(chip || '32'))
+                        html += `<option style="text-align:left;font-size:.5em;color:black;" data-prerelease="${rel.releases[i].preRelease}" value="${esc(rel.releases[i].version.name)}">${esc(rel.releases[i].name)}${rel.releases[i].preRelease ? ' - Pre' : ''}</option>`
                 }
                 html += `</select><label for="selVersion">Select a version</label></div>`;
                 html += `<div class="button-container" id="divReleaseNotes" style="text-align:center;margin-top:-20px;display:none;"><button type="button" onclick="firmware.showReleaseNotes(document.getElementById('selVersion').value);" style="display:inline-block;width:auto;padding-left:20px;padding-right:20px;">Release Notes</button></div>`;
@@ -4646,7 +4641,7 @@ class Firmware {
         let overlay = ui.waitMessage(document.getElementById('divContainer'));
         try {
             let ret = {};
-            ret.resp = await fetch(`https://api.github.com/repos/rstrouse/espsomfy-rts/releases/tags/${tag}`);
+            ret.resp = await fetch(`https://api.github.com/repos/rstrouse/espsomfy-rts/releases/tags/${encodeURIComponent(tag)}`);
             if (ret.resp.ok)
                 ret.info = await ret.resp.json();
             return ret;
@@ -4660,19 +4655,17 @@ class Firmware {
         console.log(tagName);
         let r = await this.getReleaseInfo(tagName);
         console.log(r);
-        let fnToItem = (txt, tag) => {  }
-        if (r.resp.ok) {
+        if (r.resp && r.resp.ok) {
             // Convert this to html.
-            let lines = r.info.body.split('\r\n');
-            let ctx = { html: '', llvl: 0, lines: r.info.body.split('\r\n'), ndx: 0 };
+            let ctx = { html: '', llvl: 0, lines: (r.info.body || '').split(/\r?\n/), ndx: 0 };
             ctx.toHead = function (txt) {
                 let num = txt.indexOf(' ');
-                return `<h${esc(num)}>${esc(txt.substring(num).trim())}</h${esc(num)}>`;
+                return `<h${num}>${esc(txt.substring(num).trim())}</h${num}>`;
             };
             ctx.toUL = function () {
                 let txt = this.lines[this.ndx++];
                 let tok = this.token(txt);
-                this.html += `<ul>${esc(this.toLI(tok.txt))}`;
+                this.html += `<ul>${this.toLI(tok.txt)}`;
                 while (this.ndx < this.lines.length) {
                     txt = this.lines[this.ndx];
                     let t = this.token(txt);
@@ -4725,6 +4718,9 @@ class Firmware {
             while (ctx.next());
             console.log(ctx);
             ui.infoMessage(ctx.html);
+        }
+        else {
+            ui.errorMessage('Unable to retrieve the release notes').querySelector('.sub-message').innerHTML = r.resp ? `GitHub returned HTTP ${r.resp.status}.` : 'GitHub could not be reached from this browser.';
         }
     }
     updateFirmware() {

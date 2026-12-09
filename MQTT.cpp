@@ -30,10 +30,13 @@ bool MQTTClass::end() {
   this->disconnect();
   return true;
 }
+// Nouveaux réglages : déconnexion et délai de reconnexion remis au minimum, loop() reconnecte aussitôt
+// au lieu d'attendre la fin d'un délai croissant (jusqu'à 5 min) hérité des échecs précédents.
 void MQTTClass::reset() {
   this->disconnect();
+  somfy.mqttPurge = true; // Broker ou Root Topic peut-être changé.
   this->lastConnect = 0;
-  this->connect();
+  this->reconnectDelay = MQTT_RECONNECT_MIN_MS;
 }
 bool MQTTClass::loop() {
   if(settings.MQTT.enabled && !rebootDelay.reboot && !this->suspended && !mqttClient.connected()) {
@@ -106,17 +109,26 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
   LOG_I(entityId);
   LOG_I(" value:");
   LOG_ILN(value);
+  // Toutes les commandes attendent un nombre : atoi() lisait « None », « unavailable », une chaîne vide
+  // ou une valeur tronquée comme 0, ce qui ouvrait le volet (target) ou envoyait My (direction).
+  char *end = value;
+  const int val = length < sizeof(value) ? (int)strtol(value, &end, 10) : 0;
+  if(end == value || (*end != '\0' && *end != '.' && !isspace((unsigned char)*end))) {
+    LOG_ELN("MQTT payload is not a number, ignored");
+    return;
+  }
   if(strncmp(entityType, "shades", sizeof(entityType)) == 0) {
     SomfyShade* shade = somfy.getShadeById(atoi(entityId));
     if (shade) {
-      int val = atoi(value);
+      // Les positions reçues sont dans le même repère que celles publiées : transformPosition inverse
+      // celles d'un volet flipPosition, comme pour l'API web.
       if(strncmp(command, "target", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->moveToTarget(shade->transformPosition(atoi(value)));
+          shade->moveToTarget(shade->transformPosition(val));
       }
       if(strncmp(command, "tiltTarget", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->moveToTiltTarget(atoi(value));
+          shade->moveToTiltTarget(shade->transformPosition(val));
       }
       else if(strncmp(command, "direction", sizeof(command)) == 0) {
         if(val < 0)
@@ -128,11 +140,11 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
       }
       else if(strncmp(command, "mypos", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->setMyPosition(val);
+          shade->setMyPosition(shade->transformPosition(val));
       }
       else if(strncmp(command, "myTiltPos", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100)
-          shade->setMyPosition(shade->myPos, val);
+          shade->setMyPosition(shade->myPos, shade->transformPosition(val));
       }
       else if(strncmp(command, "sunFlag", sizeof(command)) == 0) {
         if(val > 0) shade->sendCommand(somfy_commands::SunFlag);
@@ -146,7 +158,7 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
       }
       else if(strncmp(command, "tiltPosition", sizeof(command)) == 0) {
         if(val >= 0 && val <= 100) {
-          shade->tiltTarget = shade->currentTiltPos = (float)val;
+          shade->tiltTarget = shade->currentTiltPos = shade->transformPosition((float)val);
           shade->emitState();
         }
       }
@@ -161,7 +173,6 @@ void MQTTClass::receive(const char *topic, byte*payload, uint32_t length) {
   else if(strncmp(entityType, "groups", sizeof(entityType)) == 0) {
     SomfyGroup* group = somfy.getGroupById(atoi(entityId));
     if (group) {
-      int val = atoi(value);
       if(strncmp(command, "direction", sizeof(command)) == 0) {
         if(val < 0)
           group->sendCommand(somfy_commands::Up);
@@ -214,8 +225,13 @@ bool MQTTClass::connect() {
       char lwtTopic[128] = "status";
       if(strlen(settings.MQTT.rootTopic) > 0)
         snprintf(lwtTopic, sizeof(lwtTopic), "%s/status", settings.MQTT.rootTopic);
-      esp_task_wdt_reset();
-      if(mqttClient.connect(this->clientId, settings.MQTT.username, settings.MQTT.password, lwtTopic, 0, true, "offline")) {
+      // Un broker désigné par son nom est résolu dans connect() : sans réponse DNS, le core 2.0.17
+      // attend jusqu'à ~15 s, au-delà du watchdog de 7 s. La tâche sort du watchdog le temps de
+      // l'appel (comme pour le scan Wi-Fi) ; le délai croissant entre tentatives borne le gel de loop().
+      esp_task_wdt_delete(NULL);
+      bool ok = mqttClient.connect(this->clientId, settings.MQTT.username, settings.MQTT.password, lwtTopic, 0, true, "offline");
+      esp_task_wdt_add(NULL);
+      if(ok) {
         LOG_I("Successfully connected MQTT client ");
         LOG_ILN(this->clientId);
         this->publish("status", "online", true);
@@ -249,6 +265,8 @@ bool MQTTClass::connect() {
 bool MQTTClass::disconnect() {
   if(mqttClient.connected()) {
     for(const char *topic : kCommandTopics) this->unsubscribe(topic);
+    // Un DISCONNECT propre annule le Last Will : sans ce message, le « online » retenu restait affiché.
+    this->publish("status", "offline", true);
     mqttClient.disconnect();
   }
   return true;
@@ -297,10 +315,11 @@ bool MQTTClass::publish(const char *topic, uint32_t val, bool retain) {
   snprintf(g_content, sizeof(g_content), "%u", val);
   return this->publish(topic, g_content, retain);
 }
-bool MQTTClass::unpublish(const char *topic) {
+// prefix = false pour les topics discovery, publiés par publishDisco() sans le Root Topic.
+bool MQTTClass::unpublish(const char *topic, bool prefix) {
   if(mqttClient.connected()) {
     char top[128];
-    if(strlen(settings.MQTT.rootTopic) > 0)
+    if(prefix && strlen(settings.MQTT.rootTopic) > 0)
       snprintf(top, sizeof(top), "%s/%s", settings.MQTT.rootTopic, topic);
     else
       strlcpy(top, topic, sizeof(top));

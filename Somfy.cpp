@@ -34,7 +34,7 @@ uint8_t rxmode = 0;  // Indicates whether the radio is in receive mode.  Just to
 #define TILT_REPEATS 15
 #define TX_QUEUE_DELAY 100
 
-static int interruptPin = 0;
+static int interruptPin = -1; // -1 : aucune interruption attachée (GPIO 0 est une broche RX valide).
 static uint8_t bit_length = 56;
 somfy_commands translateSomfyCommand(const String& string) {
     if (string.equalsIgnoreCase("My")) return somfy_commands::My;
@@ -471,8 +471,11 @@ void somfy_frame_t::copy(somfy_frame_t &frame) {
 }
 void SomfyShadeController::end() { this->transceiver.disableReceive(); }
 SomfyShadeController::SomfyShadeController() {
+  // getEfuseMac() place mac[0] dans l'octet de poids faible : les trois premiers octets sont l'OUI,
+  // commun à tous les modules d'un lot. On part donc des octets propres à la carte (mac[3..5]).
+  // Seules les nouvelles adresses en dépendent, celles déjà enregistrées ne changent pas.
   uint64_t mac = ESP.getEfuseMac();
-  this->startingAddress = mac & 0x0FFFFF;
+  this->startingAddress = (mac >> 24) & 0x0FFFFF;
 }
 SomfyShade *SomfyShadeController::findShadeByRemoteAddress(uint32_t address) {
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
@@ -495,50 +498,41 @@ SomfyGroup *SomfyShadeController::findGroupByRemoteAddress(uint32_t address) {
 }
 void SomfyShadeController::updateGroupFlags() {
   for(uint8_t i = 0; i < SOMFY_MAX_GROUPS; i++) {
-    SomfyGroup *group = &this->groups[i];
-    if(group && group->getGroupId() != 255) {
-      uint8_t flags = group->flags;
-      group->updateFlags();
-      if(flags != group->flags)
-        group->emitState();
-    }
+    // updateFlags() émet déjà l'état du groupe quand ses flags changent.
+    if(this->groups[i].getGroupId() != 255) this->groups[i].updateFlags();
   }
 }
 bool SomfyShadeController::begin() {
   // Load up all the configuration data.
   //ShadeConfigFile::getAppVersion(this->appVersion);
   LOG_DF("App Version:%u.%u.%u\n", settings.appVersion.major, settings.appVersion.minor, settings.appVersion.build);
-  if(ShadeConfigFile::exists()) {
-    LOG_DLN("shades.cfg exists so we are using that");
-    // Repli : la copie précédente puis la sauvegarde manuelle. Sans configuration valide, commit()
-    // refuse d'écraser le fichier avec un état vide.
-    if(ShadeConfigFile::load(this)) this->configLoaded = true;
-    else if(LittleFS.exists("/shades.bak") && ShadeConfigFile::load(this, "/shades.bak")) {
-      LOG_ELN("shades.cfg is invalid, loaded shades.bak instead");
+  // Repli si shades.cfg est absent ou invalide : la nouvelle copie déjà validée (coupure entre les
+  // deux renommages de commit()), la copie précédente puis la sauvegarde manuelle. Si l'un de ces
+  // fichiers existe sans être valide, commit() refuse d'écraser la configuration avec un état vide.
+  static const char *const cfgFiles[] = {"/shades.cfg", "/shades.new", "/shades.bak", "/controller.backup"};
+  bool found = false;
+  for(uint8_t i = 0; i < sizeof(cfgFiles) / sizeof(cfgFiles[0]) && !this->configLoaded; i++) {
+    if(!LittleFS.exists(cfgFiles[i])) continue;
+    found = true;
+    if(ShadeConfigFile::load(this, cfgFiles[i])) {
       this->configLoaded = true;
-      this->isDirty = true;
+      if(i > 0) {
+        LOG_EF("shades.cfg is missing or invalid, loaded %s instead\n", cfgFiles[i]);
+        this->isDirty = true;
+      }
     }
-    else if(LittleFS.exists("/controller.backup") && ShadeConfigFile::load(this, "/controller.backup")) {
-      LOG_ELN("shades.cfg is invalid, loaded controller.backup instead");
-      this->configLoaded = true;
-      this->isDirty = true;
-    }
-    else LOG_ELN("shades.cfg is invalid and no usable backup was found: configuration will not be overwritten");
   }
-  else {
+  if(!found) {
     LOG_DLN("Starting clean");
     this->configLoaded = true;
   }
+  else if(!this->configLoaded) LOG_ELN("shades.cfg is invalid and no usable backup was found: configuration will not be overwritten");
   this->transceiver.begin();
   // Les broches des volets relais sont configurées une fois la configuration validée et chargée,
   // et non pendant la lecture de chaque enregistrement (un backup d'une autre carte pilotait des
   // broches arbitraires avant tout contrôle).
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
-    SomfyShade *shade = &this->shades[i];
-    if(shade->getShadeId() == 255 || (shade->proto != radio_proto::GP_Relay && shade->proto != radio_proto::GP_Remote)) continue;
-    if(GPIO_IS_VALID_OUTPUT_GPIO(shade->gpioUp)) pinMode(shade->gpioUp, OUTPUT);
-    if(GPIO_IS_VALID_OUTPUT_GPIO(shade->gpioDown)) pinMode(shade->gpioDown, OUTPUT);
-    if(shade->proto == radio_proto::GP_Remote && GPIO_IS_VALID_OUTPUT_GPIO(shade->gpioMy)) pinMode(shade->gpioMy, OUTPUT);
+    if(this->shades[i].getShadeId() != 255) this->shades[i].initGPIOs();
   }
 
   // Set the radio type for shades that have yet to be specified.
@@ -567,7 +561,8 @@ bool SomfyShadeController::commit() {
   }
   esp_task_wdt_reset(); // Make sure we don't reset inadvertently.
   // Écriture atomique : nouveau fichier, relecture et validation, puis renommage (rename est atomique
-  // sur LittleFS). L'ancien fichier survit dans shades.bak.
+  // sur LittleFS). L'ancien fichier survit dans shades.bak, qui n'est supprimé que si shades.cfg existe
+  // pour le remplacer ; begin() reprend shades.new si une coupure survient entre les deux renommages.
   ShadeConfigFile file;
   if(!file.begin("/shades.new", false)) return false;
   bool ok = file.save(this);
@@ -582,23 +577,38 @@ bool SomfyShadeController::commit() {
     LittleFS.remove("/shades.new");
     return false;
   }
-  LittleFS.remove("/shades.bak");
-  if(LittleFS.exists("/shades.cfg")) LittleFS.rename("/shades.cfg", "/shades.bak");
+  if(LittleFS.exists("/shades.cfg")) {
+    LittleFS.remove("/shades.bak");
+    LittleFS.rename("/shades.cfg", "/shades.bak");
+  }
   if(!LittleFS.rename("/shades.new", "/shades.cfg")) {
     LOG_ELN("Error renaming shades.new");
     return false;
   }
   this->isDirty = false;
   this->lastCommit = millis();
+  this->commitRetry = 1000;
   return true;
 }
 bool SomfyShadeController::writeBackup() {
   if(git.lockFS) return false;
   esp_task_wdt_reset(); // Make sure we don't reset inadvertently.
+  // Écriture dans un fichier temporaire validé puis renommé : controller.backup est le dernier repli de
+  // begin(), une coupure ou un système de fichiers plein pendant l'écriture ne doit pas le détruire.
   ShadeConfigFile file;
-  if(!file.begin("/controller.backup", false)) return false;
+  if(!file.begin("/controller.tmp", false)) return false;
   bool ok = file.backup(this);
   file.end();
+  if(ok) {
+    ShadeConfigFile check;
+    ok = check.begin("/controller.tmp", true) && check.validate();
+    check.end();
+  }
+  if(ok) ok = LittleFS.rename("/controller.tmp", "/controller.backup");
+  if(!ok) {
+    LOG_ELN("Error writing controller.backup");
+    LittleFS.remove("/controller.tmp");
+  }
   return ok;
 }
 // Retire des groupes les ids de volets qui n'existent plus (backup d'un autre appareil, ancien
@@ -621,8 +631,12 @@ void SomfyShadeController::pruneGroupLinks() {
   }
 }
 // Vérifie qu'aucune broche demandée pour la radio n'est déjà utilisée par l'Ethernet ou un volet GPIO.
-const char *SomfyShadeController::radioPinConflict(JsonObject &obj) {
+const char *SomfyShadeController::radioPinConflict(JsonObject &root) {
   static const char *const keys[] = {"SCKPin", "TXPin", "RXPin", "MOSIPin", "MISOPin", "CSNPin"};
+  // Même structure que Transceiver::fromJSON : les broches sont sous "config".
+  JsonObject obj = root["config"];
+  // Radio désactivée : ses broches ne pilotent rien (cf. Transceiver::usesPin).
+  if(!(obj["enabled"] | this->transceiver.config.enabled)) return nullptr;
   bool eth = settings.connType == conn_types_t::ethernet || settings.connType == conn_types_t::ethernetpref;
   for(const char *key : keys) {
     if(!obj.containsKey(key)) continue;
@@ -1042,8 +1056,8 @@ void SomfyShade::checkMovement() {
           && this->sunStart
           && (curTime - this->sunStart) >= SOMFY_SUN_TIMEOUT)
       {
-        this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
-        //this->target = this->myPos >= 0 ? this->myPos : 100.0f;
+        if(this->tiltType == tilt_types::tiltonly) this->p_tiltTarget(this->myTiltPos >= 0 ? this->myTiltPos : 100.0f);
+        else this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
         this->sunDone = true;
         LOG_DF("[%u] Sun -> done\r\n", this->shadeId);
       }
@@ -1051,8 +1065,8 @@ void SomfyShade::checkMovement() {
           && this->noWindStart
           && (curTime - this->noWindStart) >= SOMFY_NO_WIND_TIMEOUT)
       {
-        this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
-        //this->target = this->myPos >= 0 ? this->myPos : 100.0f;
+        if(this->tiltType == tilt_types::tiltonly) this->p_tiltTarget(this->myTiltPos >= 0 ? this->myTiltPos : 100.0f);
+        else this->p_target(this->myPos >= 0 ? this->myPos : 100.0f);
         this->noWindDone = true;
         LOG_EF("[%u] No Wind -> done\r\n", this->shadeId);
       }
@@ -1131,6 +1145,8 @@ void SomfyShade::checkMovement() {
         else
           if(this->target != 100.0) SomfyRemote::sendCommand(somfy_commands::My, this->repeats);
       }
+      // Cible atteinte : un déplacement interne ultérieur ne doit pas envoyer My.
+      this->settingPos = false;
       this->p_direction(0);
       this->tiltStart = curTime;
       this->startTiltPos = this->currentTiltPos;
@@ -1181,6 +1197,7 @@ void SomfyShade::checkMovement() {
         else
           if(this->target != 0.0) SomfyRemote::sendCommand(somfy_commands::My, this->repeats);
       }
+      this->settingPos = false;
       this->p_direction(0);
       this->tiltStart = curTime;
       this->startTiltPos = this->currentTiltPos;
@@ -1366,7 +1383,10 @@ void SomfyShade::publishDisco() {
   char topic[128] = "";
   DynamicJsonDocument doc(2048);
   JsonObject obj = doc.to<JsonObject>();
-  snprintf(topic, sizeof(topic), "%s/shades/%d", settings.MQTT.rootTopic, this->shadeId);
+  // Même préfixe que MQTTClass::publish() : pas de « / » initial quand rootTopic est vide.
+  const char *root = settings.MQTT.rootTopic;
+  const char *sep = root[0] ? "/" : "";
+  snprintf(topic, sizeof(topic), "%s%sshades/%d", root, sep, this->shadeId);
   obj["~"] = topic;
   JsonObject dobj = obj.createNestedObject("device");
   dobj["hw_version"] = settings.fwVersion.name;
@@ -1379,7 +1399,7 @@ void SomfyShade::publishDisco() {
   //snprintf(topic, sizeof(topic), "ESPSomfy-RTS_%s", settings.serverId);
   dobj["via_device"] = topic;
   dobj["model"] = "ESPSomfy-RTS MQTT";
-  snprintf(topic, sizeof(topic), "%s/status", settings.MQTT.rootTopic);
+  snprintf(topic, sizeof(topic), "%s%sstatus", root, sep);
   obj["availability_topic"] = topic;
   obj["payload_available"] = "online";
   obj["payload_not_available"] = "offline";
@@ -1496,7 +1516,7 @@ void SomfyShade::unpublishDisco() {
   }
   else
     snprintf(topic, sizeof(topic), "%s/switch/%d/config", settings.MQTT.discoTopic, this->shadeId);
-  mqtt.unpublish(topic);
+  mqtt.unpublish(topic, false);
 }
 void SomfyShade::publish() {
   if(mqtt.connected()) {
@@ -1568,9 +1588,9 @@ void SomfyShade::unpublish(uint8_t id) {
     if(settings.MQTT.pubDisco) {
       char topic[128] = "";
       snprintf(topic, sizeof(topic), "%s/cover/%d/config", settings.MQTT.discoTopic, id);
-      mqtt.unpublish(topic);
+      mqtt.unpublish(topic, false);
       snprintf(topic, sizeof(topic), "%s/switch/%d/config", settings.MQTT.discoTopic, id);
-      mqtt.unpublish(topic);
+      mqtt.unpublish(topic, false);
     }
   }
 }
@@ -1585,6 +1605,9 @@ void SomfyGroup::unpublish(uint8_t id) {
     SomfyGroup::unpublish(id, "flags");
     SomfyGroup::unpublish(id, "sunSensor");
     SomfyGroup::unpublish(id, "flipCommands");
+    SomfyGroup::unpublish(id, "sunFlag");
+    SomfyGroup::unpublish(id, "sunny");
+    SomfyGroup::unpublish(id, "windy");
   }
 }
 void SomfyGroup::unpublish(uint8_t id, const char *topic) {
@@ -1991,7 +2014,7 @@ void SomfyShade::processWaitingFrame() {
       case somfy_commands::Up:
         if(this->tiltType == tilt_types::tiltmotor) { // Theoretically this should get here unless it does have a tilt motor.
           if(this->lastFrame.repeats >= TILT_REPEATS) {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_tiltTarget(dir > 0 ? 100.0f : 0.0f);
             this->setTiltMovement(dir);
             this->lastFrame.processed = true;
@@ -2004,7 +2027,7 @@ void SomfyShade::processWaitingFrame() {
             this->emitCommand(cmd, "remote", this->lastFrame.remoteAddress);
           }
           else {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_target(dir > 0 ? 100 : 0);
             this->setMovement(dir);
             this->lastFrame.processed = true;
@@ -2017,7 +2040,7 @@ void SomfyShade::processWaitingFrame() {
         }
         else if(this->tiltType == tilt_types::euromode) {
           if(this->lastFrame.repeats >= TILT_REPEATS) {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_target(dir > 0 ? 100.0f : 0.0f);
             this->setMovement(dir);
             this->lastFrame.processed = true;
@@ -2030,7 +2053,7 @@ void SomfyShade::processWaitingFrame() {
             this->emitCommand(cmd, "remote", this->lastFrame.remoteAddress);
           }
           else {
-            int8_t dir = this->lastFrame.cmd == somfy_commands::Up ? -1 : 1;
+            int8_t dir = cmd == somfy_commands::Up ? -1 : 1;
             this->p_tiltTarget(dir > 0 ? 100 : 0);
             this->setTiltMovement(dir);
             this->lastFrame.processed = true;
@@ -2415,7 +2438,7 @@ void SomfyShade::processFrame(somfy_frame_t &frame, bool internal) {
       }
       else if(this->tiltType == tilt_types::tiltonly) {
         if(this->tiltTime == 0 || this->stepSize == 0) return;
-        this->p_target(min(100.0f, this->currentTiltPos + (100.0f/(static_cast<float>(this->tiltTime/static_cast<float>(this->stepSize * this->lastFrame.stepSize))))));
+        this->p_tiltTarget(min(100.0f, this->currentTiltPos + (100.0f/(static_cast<float>(this->tiltTime/static_cast<float>(this->stepSize * this->lastFrame.stepSize))))));
       }
       else if(this->currentPos < 100.0f) {
         if(this->downTime == 0 || this->stepSize == 0) return;
@@ -2990,6 +3013,27 @@ bool SomfyShade::isToggle() {
   }
   return false;
 }
+// Broche présente sur la puce (en sortie si demandé) et non reliée à la flash, dont le pilotage fige le
+// firmware (mêmes exclusions que l'interface). Les macros GPIO_IS_VALID_* exigent une broche de 0 à 63.
+bool validGPIO(int pin, bool output) {
+#if CONFIG_IDF_TARGET_ESP32
+  if(pin >= 6 && pin <= 11) return false;
+#elif CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
+  if(pin >= 27 && pin <= 32) return false;
+#endif
+  return pin >= 0 && pin < 64 && (output ? GPIO_IS_VALID_OUTPUT_GPIO(pin) : GPIO_IS_VALID_GPIO(pin));
+}
+static bool validOutputPin(uint8_t pin) { return validGPIO(pin, true); } // 255 = non utilisée
+// Passe en sortie les seules broches utilisées par le volet et valides pour la puce : selon le type,
+// les mêmes que celles contrôlées par validateJSON().
+void SomfyShade::initGPIOs() {
+  if(this->proto != radio_proto::GP_Relay && this->proto != radio_proto::GP_Remote) return;
+  uint8_t pins[3] = {this->gpioUp, this->gpioDown, this->gpioMy};
+  if(this->shadeType == shade_types::drycontact || (this->isToggle() && this->proto == radio_proto::GP_Remote)) pins[0] = pins[2] = 255;
+  else if(this->shadeType == shade_types::drycontact2 || this->proto == radio_proto::GP_Relay) pins[2] = 255;
+  for(uint8_t pin : pins)
+    if(validOutputPin(pin)) pinMode(pin, OUTPUT);
+}
 bool SomfyShade::usesPin(uint8_t pin) {
   if(this->proto != radio_proto::GP_Remote && this->proto != radio_proto::GP_Relay) return false;
   if(this->gpioDown == pin) return true;
@@ -3006,6 +3050,19 @@ bool SomfyShade::usesPin(uint8_t pin) {
     else if(this->proto == radio_proto::GP_Remote && this->gpioMy == pin) return true;    
   }
   return false;
+}
+// Champs radio reçus en JSON : seules les trames de 56 ou 80 bits (0 = valeur du transceiver) et les
+// protocoles connus sont acceptés. Une autre longueur ferait lire sendFrame hors du tampon de 10 octets.
+static bool validRadioJSON(JsonObject &obj) {
+  if(obj.containsKey("bitLength")) {
+    const uint8_t bits = obj["bitLength"].as<uint8_t>();
+    if(bits != 0 && bits != 56 && bits != 80) return false;
+  }
+  if(obj.containsKey("proto")) {
+    const uint8_t proto = obj["proto"].as<uint8_t>();
+    if(proto > static_cast<uint8_t>(radio_proto::RTV) && proto != static_cast<uint8_t>(radio_proto::GP_Relay) && proto != static_cast<uint8_t>(radio_proto::GP_Remote)) return false;
+  }
+  return true;
 }
 int8_t SomfyShade::validateJSON(JsonObject &obj) {
   int8_t ret = 0;
@@ -3039,6 +3096,9 @@ int8_t SomfyShade::validateJSON(JsonObject &obj) {
       type = static_cast<shade_types>(obj["shadeType"].as<uint8_t>());
     }
   }
+  if(!validRadioJSON(obj) || type > shade_types::rgate1 ||
+    (obj.containsKey("tiltType") && !obj["tiltType"].is<const char *>() && obj["tiltType"].as<uint8_t>() > static_cast<uint8_t>(tilt_types::euromode)))
+    return -14;
   if(obj.containsKey("proto") || this->proto == radio_proto::GP_Relay || this->proto == radio_proto::GP_Remote) {
     radio_proto proto = obj.containsKey("proto") ? static_cast<radio_proto>(obj["proto"].as<uint8_t>()) : this->proto;
     if(proto == radio_proto::GP_Relay || proto == radio_proto::GP_Remote) {
@@ -3064,7 +3124,7 @@ int8_t SomfyShade::validateJSON(JsonObject &obj) {
           (myPin != 255 && settings.Ethernet.usesPin(myPin)))
           ret = -11;
       }
-      if((upPin != 255 && !GPIO_IS_VALID_OUTPUT_GPIO(upPin)) || (downPin != 255 && !GPIO_IS_VALID_OUTPUT_GPIO(downPin)) || (myPin != 255 && !GPIO_IS_VALID_OUTPUT_GPIO(myPin)))
+      if((upPin != 255 && !validOutputPin(upPin)) || (downPin != 255 && !validOutputPin(downPin)) || (myPin != 255 && !validOutputPin(myPin)))
         ret = -13;
       if(ret == 0) {
         for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
@@ -3170,13 +3230,11 @@ int8_t SomfyShade::fromJSON(JsonObject &obj) {
     if(this->proto == radio_proto::GP_Remote || this->proto == radio_proto::GP_Relay) {
       if(obj.containsKey("gpioUp")) this->gpioUp = obj["gpioUp"];
       if(obj.containsKey("gpioDown")) this->gpioDown = obj["gpioDown"];
-      pinMode(this->gpioUp, OUTPUT);
-      pinMode(this->gpioDown, OUTPUT);
     }
     if(this->proto == radio_proto::GP_Remote) {
       if(obj.containsKey("gpioMy")) this->gpioMy = obj["gpioMy"];
-      pinMode(this->gpioMy, OUTPUT);
     }
+    this->initGPIOs();
   }
   return err;
 }
@@ -3206,7 +3264,7 @@ void SomfyShade::toJSON(JsonResponse &json) {
   json.addElem("upTime", (uint32_t)this->upTime);
   json.addElem("downTime", (uint32_t)this->downTime);
   json.addElem("paired", this->paired);
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
   json.addElem("position", this->transformPosition(this->currentPos));
   json.addElem("tiltType", static_cast<uint8_t>(this->tiltType));
   json.addElem("tiltPosition", this->transformPosition(this->currentTiltPos));
@@ -3320,6 +3378,7 @@ void SomfyRoom::toJSON(JsonResponse &json) {
 }
 
 bool SomfyGroup::fromJSON(JsonObject &obj) {
+  if(!validRadioJSON(obj)) return false;
   if(obj["name"].is<const char*>()) sanitizeName(this->name, obj["name"].as<const char*>(), sizeof(this->name));
   if(obj.containsKey("roomId")) this->roomId = obj["roomId"];
   if(obj.containsKey("remoteAddress")) this->setRemoteAddress(obj["remoteAddress"]);
@@ -3338,7 +3397,7 @@ void SomfyGroup::toJSON(JsonResponse &json) {
   json.addElem("roomId", this->roomId);
   json.addElem("name", this->name);
   json.addElem("remoteAddress", (uint32_t)this->m_remoteAddress);
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
   json.addElem("bitLength", this->bitLength);
   json.addElem("proto", static_cast<uint8_t>(this->proto));
   json.addElem("sunSensor", this->hasSunSensor());
@@ -3366,7 +3425,7 @@ void SomfyGroup::toJSONRef(JsonResponse &json) {
   json.addElem("roomId", this->roomId);
   json.addElem("name", this->name);
   json.addElem("remoteAddress", (uint32_t)this->m_remoteAddress);
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
   json.addElem("bitLength", this->bitLength);
   json.addElem("proto", static_cast<uint8_t>(this->proto));
   json.addElem("sunSensor", this->hasSunSensor());
@@ -3407,9 +3466,10 @@ bool SomfyGroup::toJSON(JsonObject &obj) {
 }
 */
 
+bool SomfyRemote::hideRollingCodes = false;
 void SomfyRemote::toJSON(JsonResponse &json) {
   json.addElem("remoteAddress", (uint32_t)this->getRemoteAddress());
-  json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
+  if(!SomfyRemote::hideRollingCodes) json.addElem("lastRollingCode", (uint32_t)this->lastRollingCode);
 }
 /*
 bool SomfyRemote::toJSON(JsonObject &obj) {
@@ -3421,7 +3481,14 @@ bool SomfyRemote::toJSON(JsonObject &obj) {
 */
 // Une adresse Somfy tient sur 24 bits : au-delà, la clé NVS du rolling code était tronquée et
 // l'adresse ne correspondait jamais à celle reçue en écho.
-void SomfyRemote::setRemoteAddress(uint32_t address) { this->m_remoteAddress = address & 0xFFFFFF; snprintf(this->m_remotePrefId, sizeof(this->m_remotePrefId), "_%lu", (unsigned long)this->m_remoteAddress); }
+void SomfyRemote::setRemoteAddress(uint32_t address) {
+  address &= 0xFFFFFF;
+  // Le code en mémoire sert de plancher à getNextRollingCode : il ne vaut que pour l'adresse courante,
+  // sinon le compteur de l'ancienne adresse serait imposé à la nouvelle (le NVS de celle-ci fait foi).
+  if(address != this->m_remoteAddress) this->lastRollingCode = 0;
+  this->m_remoteAddress = address;
+  snprintf(this->m_remotePrefId, sizeof(this->m_remotePrefId), "_%lu", (unsigned long)this->m_remoteAddress);
+}
 uint32_t SomfyRemote::getRemoteAddress() { return this->m_remoteAddress; }
 void SomfyShadeController::processFrame(somfy_frame_t &frame, bool internal) {
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
@@ -3451,12 +3518,11 @@ void SomfyShadeController::publish() {
   }
   strcat(arrIds, "]");
   mqtt.publish("shades", arrIds, true);
-  for(uint8_t i = 1; i <= SOMFY_MAX_SHADES; i++) {
-    SomfyShade *shade = this->getShadeById(i);
-    if(shade) continue;
-    else {
-      SomfyShade::unpublish(i);
-    }
+  // Une vingtaine de topics vides par identifiant libre : le balayage n'est refait que s'il a pu
+  // rester des topics orphelins, et non à chaque reconnexion.
+  const bool purge = this->mqttPurge;
+  for(uint8_t i = 1; purge && i <= SOMFY_MAX_SHADES; i++) {
+    if(!this->getShadeById(i)) SomfyShade::unpublish(i);
   }
   strcpy(arrIds, "[");
   for(uint8_t i = 0; i < SOMFY_MAX_GROUPS; i++) {
@@ -3468,11 +3534,10 @@ void SomfyShadeController::publish() {
   }
   strcat(arrIds, "]");
   mqtt.publish("groups", arrIds, true);
-  for(uint8_t i = 1; i <= SOMFY_MAX_GROUPS; i++) {
-    SomfyGroup *group = this->getGroupById(i);
-    if(group) continue;
-    else SomfyGroup::unpublish(i);
+  for(uint8_t i = 1; purge && i <= SOMFY_MAX_GROUPS; i++) {
+    if(!this->getGroupById(i)) SomfyGroup::unpublish(i);
   }
+  if(mqtt.connected()) this->mqttPurge = false; // Balayage interrompu par une déconnexion : à refaire.
 }
 uint8_t SomfyShadeController::getNextShadeId() {
   // There is no shortcut for this since the deletion of
@@ -3613,10 +3678,16 @@ uint32_t SomfyShadeController::getNextRemoteAddress(uint8_t id) {
   i = 0;
   return address;
 }
-SomfyShade *SomfyShadeController::addShade(JsonObject &obj) {
+SomfyShade *SomfyShadeController::addShade(JsonObject &obj, int8_t *err) {
   SomfyShade *shade = this->addShade();
   if(shade) {
-    shade->fromJSON(obj);
+    // Données refusées par validateJSON : on libère l'emplacement plutôt que d'enregistrer un volet vide.
+    const int8_t ret = shade->fromJSON(obj);
+    if(err) *err = ret;
+    if(ret != 0) {
+      shade->clear();
+      return nullptr;
+    }
     shade->save();
     shade->emitState("shadeAdded");
   }
@@ -3696,7 +3767,10 @@ SomfyRoom *SomfyShadeController::addRoom() {
 SomfyGroup *SomfyShadeController::addGroup(JsonObject &obj) {
   SomfyGroup *group = this->addGroup();
   if(group) {
-    group->fromJSON(obj);
+    if(!group->fromJSON(obj)) {
+      group->clear();
+      return nullptr;
+    }
     group->save();
     group->emitState("groupAdded");
   }
@@ -3742,6 +3816,7 @@ somfy_commands SomfyRemote::transformCommand(somfy_commands cmd) {
   return cmd;
 }
 void SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repeat) {
+  repeat = min(repeat, (uint8_t)SOMFY_MAX_REPEATS);
   uint8_t flags = (this->flags >> 4) & 0x0F;
   if(isWindy > 0) flags |= 0x01;
   if(isSunny > 0) flags |= 0x02;
@@ -3752,6 +3827,7 @@ void SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repe
   this->lastFrame.remoteAddress = this->getRemoteAddress();
   this->lastFrame.repeats = repeat;
   this->lastFrame.bitLength = this->bitLength;
+  if(this->lastFrame.bitLength == 0) this->lastFrame.bitLength = bit_length;
   this->lastFrame.rollingCode = (uint16_t)flags;
   this->lastFrame.encKey = 160; // Sensor commands are always encryption code 160.
   this->lastFrame.cmd = somfy_commands::Sensor;
@@ -3764,7 +3840,8 @@ void SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repe
   LOG_D(this->lastFrame.rollingCode);
   LOG_D(" REPEAT:");
   LOG_DLN(repeat);
-  somfy.sendFrame(this->lastFrame, repeat);
+  // Un volet piloté par GPIO n'a pas d'émetteur RTS : seul le traitement local des drapeaux s'applique.
+  if(this->proto != radio_proto::GP_Relay && this->proto != radio_proto::GP_Remote) somfy.sendFrame(this->lastFrame, repeat);
   somfy.processFrame(this->lastFrame, true);
 }
 void SomfyRemote::sendCommand(somfy_commands cmd) { this->sendCommand(cmd, this->repeats); }
@@ -3835,8 +3912,9 @@ void SomfyRemote::repeatFrame(uint8_t repeat) {
   }
   somfy.transceiver.beginTransmit();
   byte frm[10];
-  this->lastFrame.encodeFrame(frm);
+  // Suite de l'appui précédent : la première trame prend l'index suivant au lieu de rejouer le dernier.
   this->lastFrame.repeats++;
+  this->lastFrame.encodeFrame(frm);
   somfy.transceiver.sendFrame(frm, this->bitLength == 56 ? 2 : 12, this->bitLength);
   for(uint8_t i = 0; i < repeat; i++) {
     this->lastFrame.repeats++;
@@ -3849,9 +3927,14 @@ void SomfyRemote::repeatFrame(uint8_t repeat) {
   //somfy.processFrame(this->lastFrame, true);
 }
 void SomfyShadeController::sendFrame(somfy_frame_t &frame, uint8_t repeat) {
+  // Chaque répétition bloque loop() environ 140 ms : même plafond que sendCommand pour tous les appelants.
+  repeat = min(repeat, (uint8_t)SOMFY_MAX_REPEATS);
   somfy.transceiver.beginTransmit();
   byte frm[10];
   uint8_t total = frame.repeats;
+  // La première trame est la trame d'initiation (répétition 0, octet 7 à 196 en 80 bits), comme
+  // celle d'une vraie télécommande, et non la trame encodée avec le nombre total de répétitions.
+  frame.repeats = 0;
   frame.encodeFrame(frm);
   this->transceiver.sendFrame(frm, frame.bitLength == 56 ? 2 : 12, frame.bitLength);
   for(uint8_t i = 0; i < repeat; i++) {
@@ -3872,6 +3955,7 @@ bool SomfyShadeController::deleteShade(uint8_t shadeId) {
     if(this->shades[i].getShadeId() == shadeId) {
       shades[i].emitState("shadeRemoved");
       shades[i].unpublish();
+      if(!mqtt.connected()) this->mqttPurge = true;
       this->shades[i].clear();
     }
   }
@@ -3881,7 +3965,6 @@ bool SomfyShadeController::deleteShade(uint8_t shadeId) {
 bool SomfyShadeController::deleteRoom(uint8_t roomId) {
   for(uint8_t i = 0; i < SOMFY_MAX_ROOMS; i++) {
     if(this->rooms[i].roomId == roomId) {
-      rooms[i].unpublish();
       for(uint8_t j = 0; j < SOMFY_MAX_SHADES; j++) {
         if(shades[j].roomId == roomId) {
           shades[j].roomId = 0;
@@ -3895,6 +3978,7 @@ bool SomfyShadeController::deleteRoom(uint8_t roomId) {
         }
       }
       rooms[i].emitState("roomRemoved");
+      rooms[i].unpublish(); // Après emitState, qui republie les topics retenus de la pièce.
       this->rooms[i].clear();
     }
   }
@@ -3907,6 +3991,7 @@ bool SomfyShadeController::deleteGroup(uint8_t groupId) {
     if(this->groups[i].getGroupId() == groupId) {
       groups[i].emitState("groupRemoved");
       groups[i].unpublish();
+      if(!mqtt.connected()) this->mqttPurge = true;
       this->groups[i].clear();
     }
   }
@@ -3920,10 +4005,12 @@ bool SomfyShadeController::loadShadesFile(const char *filename) {
   return ok;
 }
 uint16_t SomfyRemote::getNextRollingCode() {
-  pref.begin("ShadeCodes");
-  uint16_t code = pref.getUShort(this->m_remotePrefId, 0);
+  // Le code en mémoire sert de plancher, comme au chargement (max NVS / fichier) : si le NVS est
+  // indisponible ou refuse l'écriture, le code continue d'avancer au lieu de rester bloqué.
+  bool ok = pref.begin("ShadeCodes");
+  uint16_t code = max(this->lastRollingCode, ok ? pref.getUShort(this->m_remotePrefId, 0) : (uint16_t)0);
   if(++code == 0) code = 1; // le décodeur rejette un rolling code nul
-  pref.putUShort(this->m_remotePrefId, code);
+  if(!ok || !pref.putUShort(this->m_remotePrefId, code)) LOG_EF("Rolling code %s non enregistré en NVS\n", this->m_remotePrefId);
   pref.end();
   this->p_lastRollingCode(code);
   //LOG_DF("Getting Next Rolling code %d\n", this->lastRollingCode);
@@ -4041,9 +4128,11 @@ void SomfyShadeController::loop() {
       this->shades[i].setGPIOs();
     }
   }
-  // Only commit the file once per second.
-  if(this->isDirty && millis() - this->lastCommit > 1000) {
-    this->commit();
+  // Only commit the file once per second. Un échec (configuration non chargée, système de fichiers
+  // plein) n'est pas retenté à chaque tour : le délai double jusqu'à une minute.
+  if(this->isDirty && millis() - this->lastCommit > this->commitRetry) {
+    this->lastCommit = millis();
+    if(!this->commit()) this->commitRetry = min(this->commitRetry * 2, (uint32_t)60000);
   }
 }
 SomfyLinkedRemote::SomfyLinkedRemote() {}
@@ -4088,7 +4177,9 @@ bool somfy_tx_queue_t::pop(somfy_tx_t *tx) {
   }
   return false;
 }
-void somfy_tx_queue_t::push(somfy_rx_t *rx) { this->push(rx->cpt_synchro_hw, rx->payload, rx->bit_length); }
+// L'ISR compte des fronts, deux par impulsion de synchro (4/14 en 56 bits, 24/12 en 80 bits) ; sendFrame
+// attend un nombre d'impulsions, dont 2 ou 12 signalent la première trame (impulsion de réveil).
+void somfy_tx_queue_t::push(somfy_rx_t *rx) { this->push(rx->cpt_synchro_hw / 2, rx->payload, rx->bit_length); }
 void somfy_tx_queue_t::push(uint8_t hwsync, uint8_t *payload, uint8_t bit_length) {
   if(this->length >= MAX_TX_BUFFER) {
     // We have overflowed the buffer simply empty the last item
@@ -4149,7 +4240,7 @@ bool somfy_rx_queue_t::pop(somfy_rx_t *rx) {
 }
 
 void Transceiver::sendFrame(byte *frame, uint8_t sync, uint8_t bitLength) {
-  if(!this->config.enabled) return;
+  if(!this->config.radioInit) return; // Radio désactivée ou non initialisée (puce absente, init sautée après un blocage).
   // gpio_set_level gère les deux banques de GPIO : l'écriture directe de GPIO_OUT_W1TS_REG avec
   // 1 << TXPin ne couvrait que les broches 0 à 31 (une broche 32+ pilotait GPIO 0 sans rien émettre).
   const gpio_num_t pin = (gpio_num_t)this->config.TXPin;
@@ -4190,6 +4281,7 @@ void Transceiver::sendFrame(byte *frame, uint8_t sync, uint8_t bitLength) {
   // Payload starting with the most significant bit.  The frame is always supplied in 80 bits
   // but if the protocol is calling for 56 bits it will only send 56 bits of the frame.
   uint8_t last_bit = 0;
+  if(bitLength != 80) bitLength = 56; // Le tampon de trame fait 10 octets : 56 ou 80 bits seulement.
   for (byte i = 0; i < bitLength; i++) {
     if (((frame[i / 8] >> (7 - (i % 8))) & 1) == 1) {
       gpio_set_level(pin, 0);
@@ -4364,7 +4456,7 @@ float markFreq = 433.0f;
 int markRSSI = -100;
 uint32_t lastScan = 0;
 void Transceiver::beginFrequencyScan() {
-  if(this->config.enabled) {
+  if(this->config.radioInit) {
     this->disableReceive();
     rxmode = 3;
     pinMode(this->config.RXPin, INPUT);
@@ -4409,8 +4501,8 @@ void Transceiver::processFrequencyScan(bool received) {
 void Transceiver::endFrequencyScan() {
   if(rxmode == 3) {
     rxmode = 0;
-    if(interruptPin > 0) detachInterrupt(interruptPin); 
-    interruptPin = 0;
+    if(interruptPin >= 0) detachInterrupt(interruptPin); 
+    interruptPin = -1;
     this->config.apply();
     this->emitFrequencyScan();
   }
@@ -4507,23 +4599,24 @@ void Transceiver::clearReceived(void) {
       attachInterrupt(interruptPin, handleReceive, CHANGE);
 }
 void Transceiver::enableReceive(void) {
-    uint32_t timing = millis();
     if(rxmode > 0) return;
-    if(this->config.enabled) {
+    if(this->config.radioInit) {
       rxmode = 1;
       pinMode(this->config.RXPin, INPUT);
       interruptPin = digitalPinToInterrupt(this->config.RXPin);
       ELECHOUSE_cc1101.SetRx();
       //attachInterrupt(interruptPin, handleReceive, FALLING);
       attachInterrupt(interruptPin, handleReceive, CHANGE);
-      LOG_DF("Enabled receive on Pin #%d Timing: %ld\n", this->config.RXPin, millis() - timing);
+      LOG_DF("Enabled receive on Pin #%d\n", this->config.RXPin);
     }
 }
 void Transceiver::disableReceive(void) { 
   rxmode = 0;
-  if(interruptPin > 0) detachInterrupt(interruptPin); 
-  interruptPin = 0;
-  
+  if(interruptPin >= 0) detachInterrupt(interruptPin); 
+  interruptPin = -1;
+  // Une trame interrompue (émission en pleine réception) laissait cpt_synchro_hw non nul jusqu'au
+  // front suivant, ce qui bloquait la file d'émission des répéteurs sur un canal silencieux.
+  somfy_rx.clear();
 }
 void Transceiver::toJSON(JsonResponse& json) {
     json.beginObject("config");
@@ -4570,25 +4663,39 @@ bool Transceiver::end() {
 static uint8_t parsePin(JsonObject &obj, const char *key, uint8_t current, bool output) {
   if(!obj.containsKey(key)) return current;
   int pin = obj[key].as<int>();
-  bool valid = output ? GPIO_IS_VALID_OUTPUT_GPIO(pin) : GPIO_IS_VALID_GPIO(pin);
-  if(!valid) {
+  if(!obj[key].is<int>() || !validGPIO(pin, output)) { // null ou texte valait GPIO 0
     LOG_EF("Invalid GPIO %d for %s, keeping %u\n", pin, key, current);
     return current;
   }
   return (uint8_t)pin;
 }
+// Bandes du CC1101 telles que les découpe setPA d'ELECHOUSE_CC1101 : entre elles, la puissance écrite
+// n'est pas initialisée. NaN échoue à toutes les comparaisons.
+bool validFrequency(float mhz) {
+  return (mhz >= 300.0f && mhz <= 348.0f) || (mhz >= 378.0f && mhz <= 464.0f) || (mhz >= 779.0f && mhz <= 928.0f);
+}
+// Réglage flottant hors plage (ou NaN, qui échoue aux deux comparaisons) : on garde la valeur courante.
+static float parseRange(JsonObject &obj, const char *key, float current, float lo, float hi) {
+  if(!obj.containsKey(key)) return current;
+  float val = obj[key].as<float>();
+  if(val >= lo && val <= hi) return val;
+  LOG_EF("Invalid %s, keeping current value\n", key);
+  return current;
+}
 void transceiver_config_t::fromJSON(JsonObject& obj) {
     //LOG_I("Deserialize Radio JSON ");
-    if(obj.containsKey("type")) this->type = obj["type"];
+    if(obj.containsKey("type")) this->type = obj["type"].as<uint8_t>() == 80 ? 80 : 56; // seules trames 56 ou 80 bits
     this->CSNPin = parsePin(obj, "CSNPin", this->CSNPin, true);
     this->MISOPin = parsePin(obj, "MISOPin", this->MISOPin, false);
     this->MOSIPin = parsePin(obj, "MOSIPin", this->MOSIPin, true);
     this->RXPin = parsePin(obj, "RXPin", this->RXPin, false);
     this->SCKPin = parsePin(obj, "SCKPin", this->SCKPin, true);
     this->TXPin = parsePin(obj, "TXPin", this->TXPin, true);
-    if(obj.containsKey("rxBandwidth")) this->rxBandwidth = obj["rxBandwidth"]; // float
-    if(obj.containsKey("frequency")) this->frequency = obj["frequency"];  // float
-    if(obj.containsKey("deviation")) this->deviation = obj["deviation"];  // float
+    // Plages du CC1101 (fiche technique et ELECHOUSE_CC1101) : kHz pour la bande et la déviation, MHz pour la fréquence.
+    this->rxBandwidth = parseRange(obj, "rxBandwidth", this->rxBandwidth, 58.03f, 812.5f);
+    float freq = parseRange(obj, "frequency", this->frequency, 300.0f, 928.0f);
+    if(validFrequency(freq)) this->frequency = freq;
+    this->deviation = parseRange(obj, "deviation", this->deviation, 1.58f, 380.85f);
     if(obj.containsKey("enabled")) this->enabled = obj["enabled"];
     if(obj.containsKey("txPower")) this->txPower = obj["txPower"];
     if(obj.containsKey("proto")) this->proto = static_cast<radio_proto>(obj["proto"].as<uint8_t>());
@@ -4772,7 +4879,7 @@ void transceiver_config_t::load() {
         break;
     }
     pref.begin("CC1101");
-    this->type = pref.getUChar("type", 56);
+    this->type = pref.getUChar("type", 56) == 80 ? 80 : 56;
     this->TXPin = pref.getUChar("TXPin", this->TXPin);
     this->RXPin = pref.getUChar("RXPin", this->RXPin);
     this->SCKPin = pref.getUChar("SCKPin", this->SCKPin);
@@ -4875,8 +4982,8 @@ void transceiver_config_t::apply() {
       }
       else {
           LOG_ILN("Successfully set up the radio");
+          this->radioInit = true; // Avant enableReceive, qui l'exige.
           somfy.transceiver.enableReceive();
-          this->radioInit = true;
       }
       pref.begin("CC1101");
       pref.putBool("radioInit", true);
@@ -4972,7 +5079,7 @@ void Transceiver::beginTransmit() {
     // Une émission pendant un scan de fréquence laissait la radio calée sur la fréquence de scan :
     // le scan est terminé proprement (fréquence configurée réappliquée, état émis) avant d'émettre.
     if(rxmode == 3) this->endFrequencyScan();
-    if(this->config.enabled) {
+    if(this->config.radioInit) {
       this->disableReceive();
       pinMode(this->config.TXPin, OUTPUT);
       digitalWrite(this->config.TXPin, 0);
@@ -4980,7 +5087,7 @@ void Transceiver::beginTransmit() {
     }
 }
 void Transceiver::endTransmit() {
-    if(this->config.enabled) {
+    if(this->config.radioInit) {
       ELECHOUSE_cc1101.setSidle();
       //delay(100);
       this->enableReceive();

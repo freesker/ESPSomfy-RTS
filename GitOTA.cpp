@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <mbedtls/sha256.h>
 #include <esp_task_wdt.h>
+#include <esp_ota_ops.h>
 #include "Log.h"
 #include "ConfigSettings.h"
 #include "GitOTA.h"
@@ -30,9 +31,10 @@ extern Network net;
 #define MAX_BUFF_SIZE 4096
 // L'image LittleFS écrase toute la partition : le système de fichiers est démonté pendant l'écriture
 // (les caches de l'instance montée ne reflètent plus la flash) et le fichier de sauvegarde, absent de
-// l'image, est conservé en mémoire puis réécrit. shades.cfg est régénéré depuis l'état en mémoire.
+// l'image, est conservé en mémoire puis réécrit. shades.cfg est régénéré depuis l'état en mémoire,
+// y compris après un échec : la partition a pu être écrasée en partie.
 static String preservedBackup;
-static void unmountForFilesystemUpdate() {
+void unmountForFilesystemUpdate() {
   preservedBackup = "";
   File f = LittleFS.open("/controller.backup", "r");
   if(f) {
@@ -41,8 +43,10 @@ static void unmountForFilesystemUpdate() {
   }
   LittleFS.end();
 }
-static void remountAfterFilesystemUpdate() {
-  if(!LittleFS.begin()) {
+void remountAfterFilesystemUpdate() {
+  // Une image interrompue peut rendre la partition illisible : la reformater plutôt que de perdre
+  // shades.cfg et la sauvegarde au redémarrage (l'interface se restaure par /recoverFilesystem).
+  if(!LittleFS.begin() && !LittleFS.begin(true)) {
     LOG_ELN("Unable to mount the file system after the update");
     return;
   }
@@ -167,9 +171,13 @@ static void configureSecureSession(WiFiClientSecure &sclient, HTTPClient &https)
 static int sendGitRequest(WiFiClientSecure &sclient, HTTPClient &https, String url, const char *method) {
   for(uint8_t hop = 0; hop < 5; hop++) {
     if(!isAllowedHost(url)) return ERR_BAD_HOST;
-    esp_task_wdt_reset();
     if(!https.begin(sclient, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
+    // Résolution DNS, connexion (5 s), handshake TLS (5 s) et attente des en-têtes (5 s) se cumulent
+    // au-delà du watchdog de 7 s sur un lien dégradé : la tâche sort du watchdog le temps de l'appel,
+    // comme pour la connexion MQTT.
+    esp_task_wdt_delete(NULL);
     int code = https.sendRequest(method);
+    esp_task_wdt_add(NULL);
     esp_task_wdt_reset();
     if(code == HTTP_CODE_MOVED_PERMANENTLY || code == HTTP_CODE_FOUND || code == HTTP_CODE_SEE_OTHER ||
        code == HTTP_CODE_TEMPORARY_REDIRECT || code == HTTP_CODE_PERMANENT_REDIRECT) {
@@ -252,6 +260,9 @@ class GitBodyStream : public Stream {
 void GitRelease::setAssetProperty(const char *key, const char *val) {
   if(strcmp(key, "name") == 0) {
     //LOG_ILN(val);
+    // Seuls les binaires comptent : un « xxx.bin.sha256 » ne doit pas ajouter de carte.
+    size_t len = strlen(val);
+    if(len < 4 || strcmp(val + len - 4, ".bin") != 0) return;
     if(strstr(val, "littlefs.bin")) this->hasFS = true;
     else if(strstr(val, "ino.esp32.bin")) {
       if(strlen(this->hwVersions)) strcat(this->hwVersions, ",");
@@ -356,7 +367,7 @@ int16_t GitRepo::getReleases(uint8_t num) {
       r->setAssetProperty("name", aname);
       const char *digest = asset["digest"] | "";
       if(strncmp(digest, "sha256:", 7) != 0) continue;
-      if(strstr(aname, "littlefs.bin")) strlcpy(r->fsDigest, digest + 7, sizeof(r->fsDigest));
+      if(strcmp(aname, "SomfyController.littlefs.bin") == 0) strlcpy(r->fsDigest, digest + 7, sizeof(r->fsDigest));
       else if(strcmp(aname, GitUpdater::firmwareFileName()) == 0) strlcpy(r->fwDigest, digest + 7, sizeof(r->fwDigest));
     }
   }
@@ -395,12 +406,16 @@ void GitUpdater::loop() {
     this->status = GIT_STATUS_READY;
     this->emitUpdateCheck();
   }
+  else if(this->status == GIT_AWAITING_RECOVERY) this->recoverFilesystem();
   else if(this->status == GIT_UPDATE_CANCELLING) {
     LOG_ILN("Cancelling update process..........");
     if(!this->lockFS) {
       this->status = GIT_UPDATE_CANCELLED;
       this->cancelled = true;
       this->emitUpdateCheck();
+      // L'annulation est signalée, l'updater revient au repos : sinon les vérifications quotidiennes,
+      // /downloadFirmware et /recoverFilesystem restaient refusés jusqu'au redémarrage.
+      this->status = GIT_STATUS_READY;
     }
   }
 }
@@ -411,16 +426,18 @@ void GitUpdater::checkForUpdate() {
   this->status = GIT_STATUS_CHECK;
   settings.printAvailHeap();  
   this->lastCheck = millis();
-  if(this->checkInternet() == 0) {
-    GitRepo repo;
+  // GitRepo (≈2 Ko) sur le tas comme ailleurs : sur la pile de loopTask il s'ajoutait au handshake TLS.
+  GitRepo *repo = nullptr;
+  if(this->checkInternet() == 0 && (repo = new GitRepo())) {
     this->updateAvailable = false;
-    this->error = repo.getReleases(2);
+    this->error = repo->getReleases(2);
     if(this->error == 0) { // Get 2 releases so we can filter our pre-releases
-      this->setCurrentRelease(repo);
+      this->setCurrentRelease(*repo);
     }
     else {
       this->emitUpdateCheck();
     }
+    delete repo;
   }
   this->status = GIT_STATUS_READY;
 }
@@ -531,22 +548,24 @@ const char *GitUpdater::firmwareFileName() {
 }
 void GitUpdater::setFirmwareFile() { strcpy(this->currentFile, GitUpdater::firmwareFileName()); }
 // Retrouve dans les releases publiées les empreintes SHA-256 des deux images d'une version.
+// Retourne false si la liste des releases n'a pas pu être lue (réseau, limite de l'API GitHub) : les
+// empreintes attendues sont alors inconnues. Une release absente de la liste ou publiée sans empreinte
+// (antérieure à leur publication par GitHub) laisse des digests vides.
 bool GitUpdater::findReleaseDigests(const char *name, char *fwDigest, char *fsDigest) {
   fwDigest[0] = fsDigest[0] = '\0';
   GitRepo *repo = new GitRepo();
   if(!repo) return false;
-  bool found = false;
-  if(repo->getReleases(GIT_MAX_RELEASES) == 0) {
+  bool ok = repo->getReleases(GIT_MAX_RELEASES) == 0;
+  if(ok) {
     for(uint8_t i = 0; i < GIT_MAX_RELEASES; i++) {
-      if(repo->releases[i].id == 0 || strcmp(repo->releases[i].name, name) != 0) continue;
+      if(repo->releases[i].id == 0 || strcmp(repo->releases[i].version.name, name) != 0) continue;
       strlcpy(fwDigest, repo->releases[i].fwDigest, 65);
       strlcpy(fsDigest, repo->releases[i].fsDigest, 65);
-      found = true;
       break;
     }
   }
   delete repo;
-  return found;
+  return ok;
 }
 
 bool GitUpdater::beginUpdate(const char *version) {
@@ -556,13 +575,14 @@ bool GitUpdater::beginUpdate(const char *version) {
   
   strcpy(this->targetRelease, version);
   this->emitUpdateCheck();
-  if(strcmp(version, "Main") != 0 && strlen(this->targetFwDigest) != 64) this->findReleaseDigests(version, this->targetFwDigest, this->targetFsDigest);
   this->setFirmwareFile();
   this->partition = U_FLASH;
   this->lockFS = this->cancelled = false;
-  this->error = 0;
+  // Empreintes inconnues faute d'avoir pu lire les releases : l'image n'est pas installée sans contrôle.
+  this->error = strcmp(version, "Main") != 0 && strlen(this->targetFwDigest) != 64 &&
+    !this->findReleaseDigests(version, this->targetFwDigest, this->targetFsDigest) ? ERR_DIGEST : 0;
   strlcpy(this->expectedDigest, this->targetFwDigest, sizeof(this->expectedDigest));
-  this->error = this->downloadFile();
+  if(this->error == 0) this->error = this->downloadFile();
   if(this->error == 0 && !this->cancelled) {
     somfy.commit();
     strcpy(this->currentFile, "SomfyController.littlefs.bin");
@@ -573,14 +593,19 @@ bool GitUpdater::beginUpdate(const char *version) {
     this->error = this->downloadFile();
     remountAfterFilesystemUpdate();
     this->lockFS = false;
-    if(this->error == 0) {
-      settings.fwVersion.parse(version);
-      delay(100);
-      LOG_ILN("Committing Configuration...");
-      somfy.commit();
+    if(this->error == 0) settings.fwVersion.parse(version);
+    else {
+      // Sans son système de fichiers, le nouveau firmware démarrerait avec l'interface de l'ancienne
+      // version : le firmware en service reste celui de démarrage, l'erreur est signalée sans redémarrer.
+      esp_ota_set_boot_partition(esp_ota_get_running_partition());
     }
-    rebootDelay.reboot = true;
-    rebootDelay.rebootTime = millis() + 500;
+    delay(100);
+    LOG_ILN("Committing Configuration...");
+    somfy.commit();
+    if(this->error == 0) {
+      rebootDelay.reboot = true;
+      rebootDelay.rebootTime = millis() + 500;
+    }
   }
   this->status = GIT_UPDATE_COMPLETE;
   this->emitUpdateCheck();
@@ -590,7 +615,14 @@ bool GitUpdater::recoverFilesystem() {
   sprintf(this->baseUrl, "https://github.com/rstrouse/ESPSomfy-RTS/releases/download/%s/", settings.fwVersion.name);
   strcpy(this->currentFile, "SomfyController.littlefs.bin");
   this->status = GIT_UPDATING;
-  this->findReleaseDigests(settings.fwVersion.name, this->targetFwDigest, this->targetFsDigest);
+  // Empreinte inconnue faute d'avoir pu lire les releases : rien n'est écrasé, l'erreur est signalée.
+  if(!this->findReleaseDigests(settings.fwVersion.name, this->targetFwDigest, this->targetFsDigest)) {
+    this->error = ERR_DIGEST;
+    this->status = GIT_UPDATE_COMPLETE;
+    this->emitUpdateCheck();
+    this->status = GIT_STATUS_READY;
+    return false;
+  }
   strlcpy(this->expectedDigest, this->targetFsDigest, sizeof(this->expectedDigest));
   this->partition = U_SPIFFS;
   this->lockFS = true;
@@ -598,11 +630,9 @@ bool GitUpdater::recoverFilesystem() {
   this->error = this->downloadFile();
   remountAfterFilesystemUpdate();
   this->lockFS = false;
-  if(this->error == 0) {
-    delay(100);
-    LOG_ILN("Committing Configuration...");
-    somfy.commit();
-  }
+  delay(100);
+  LOG_ILN("Committing Configuration...");
+  somfy.commit();
   this->status = GIT_UPDATE_COMPLETE;
   rebootDelay.reboot = true;
   rebootDelay.rebootTime = millis() + 500;
@@ -694,13 +724,11 @@ int16_t GitUpdater::downloadFile() {
   }
   if(result != 0) {
     Update.abort();
-    if(this->partition == U_SPIFFS) somfy.commit();
     LOG_EF("Error downloading %s: %d\n", this->currentFile, result);
     return result;
   }
   if(!Update.end(true)) {
     Update.printError(Serial);
-    if(this->partition == U_SPIFFS) somfy.commit();
     return -(Update.getError() + UPDATE_ERR_OFFSET);
   }
   LOG_IF("Update %s complete\n", this->currentFile);

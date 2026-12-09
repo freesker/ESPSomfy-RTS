@@ -7,6 +7,7 @@
 #include "ConfigSettings.h"
 #include "Utils.h"
 #include "esp_chip_info.h"
+#include <bootloader_random.h>
 
 Preferences pref;
 
@@ -244,9 +245,22 @@ void ConfigSettings::toJSON(JsonResponse &json) {
 }
 
 bool ConfigSettings::requiresAuth() { return this->Security.type != security_types::None; }
+// Nom d'hôte DNS (RFC 952/1123) : il sert au DHCP, à mDNS, au SSID du point d'accès et au friendlyName
+// de upnp.xml (imprimé sans échappement). Lettres, chiffres et tirets, 1 à 31 caractères, sans tiret
+// en tête ni en fin.
+bool validHostname(const char *name) {
+  size_t len = name ? strlen(name) : 0;
+  if(len == 0 || len >= sizeof(ConfigSettings::hostname) || name[0] == '-' || name[len - 1] == '-') return false;
+  for(size_t i = 0; i < len; i++)
+    if(!isalnum((unsigned char)name[i]) && name[i] != '-') return false;
+  return true;
+}
 bool ConfigSettings::fromJSON(JsonObject &obj) {
+    if(obj.containsKey("hostname")) {
+      if(!validHostname(obj["hostname"].as<const char*>())) return false;
+      strlcpy(this->hostname, obj["hostname"].as<const char*>(), sizeof(this->hostname));
+    }
     if(obj.containsKey("ssdpBroadcast")) this->ssdpBroadcast = obj["ssdpBroadcast"];
-    if(obj.containsKey("hostname")) this->parseValueString(obj, "hostname", this->hostname, sizeof(this->hostname));
     if(obj.containsKey("connType")) this->connType = static_cast<conn_types_t>(obj["connType"].as<uint8_t>());
     if(obj.containsKey("checkForUpdate")) this->checkForUpdate = obj["checkForUpdate"];
     return true;
@@ -332,7 +346,6 @@ bool MQTTSettings::fromJSON(JsonObject &obj) {
 }
 bool MQTTSettings::save() {
   pref.begin("MQTT");
-  pref.clear();
   pref.putString("protocol", this->protocol);
   pref.putString("hostname", this->hostname);
   pref.putShort("port", this->port);
@@ -376,7 +389,6 @@ bool NTPSettings::begin() {
 }
 bool NTPSettings::save() {
   pref.begin("NTP");
-  pref.clear();
   pref.putString("ntpServer", this->ntpServer);
   pref.putString("posixZone", this->posixZone);
   pref.end();
@@ -453,7 +465,6 @@ void IPSettings::toJSON(JsonResponse &json) {
 
 bool IPSettings::save() {
   pref.begin("IP");
-  pref.clear();
   pref.putBool("dhcp", this->dhcp);
   pref.putString("ip", this->ip.toString());
   pref.putString("gateway", this->gateway.toString());
@@ -495,13 +506,27 @@ bool SecuritySettings::begin() {
   this->load();
   return true;
 }
+// Une valeur trop longue serait tronquée sans le dire par strlcpy (un pin de 6 chiffres réduit à 4).
+static bool fitsIn(JsonObject &obj, const char *prop, size_t size) {
+  const char *val = obj[prop];
+  return !val || strlen(val) < size;
+}
+// Retourne false si le résultat ne permettrait plus de se connecter (type inconnu, mot de passe ou pin
+// absent) : l'appelant ne doit alors rien appliquer ni enregistrer.
 bool SecuritySettings::fromJSON(JsonObject &obj) {
+  if(!fitsIn(obj, "username", sizeof(this->username)) || !fitsIn(obj, "password", sizeof(this->password)) ||
+     !fitsIn(obj, "pin", sizeof(this->pin))) return false;
   if(obj.containsKey("type")) this->type = static_cast<security_types>(obj["type"].as<uint8_t>());
   this->parseValueString(obj, "username", this->username, sizeof(this->username));
   this->parseSecretString(obj, "password", this->password, sizeof(this->password), false);
   this->parseSecretString(obj, "pin", this->pin, sizeof(this->pin), false);
   if(obj.containsKey("permissions")) this->permissions = obj["permissions"];
-  return true;
+  switch(this->type) {
+    case security_types::None: return true;
+    case security_types::PinEntry: return strlen(this->pin) == 4;
+    case security_types::Password: return this->username[0] != '\0' && this->password[0] != '\0';
+  }
+  return false;
 }
 bool SecuritySettings::toJSON(JsonObject &obj) {
   obj["type"] = static_cast<uint8_t>(this->type);
@@ -524,25 +549,35 @@ void SecuritySettings::toJSON(JsonResponse &json) {
 }
 
 bool SecuritySettings::save() {
+  // Pas de clear() : une coupure ou une NVS pleine entre l'effacement et la réécriture laissait l'appareil
+  // sans authentification (type absent = None). Chaque clé est écrasée et le type est écrit en dernier.
   pref.begin("SEC");
-  pref.clear();
-  pref.putChar("type", static_cast<uint8_t>(this->type));
   pref.putString("username", this->username);
   pref.putString("password", this->password);
   pref.putString("pin", this->pin);
   pref.putString("secret", this->secret);
   pref.putChar("permissions", this->permissions);
+  pref.putChar("type", static_cast<uint8_t>(this->type));
   pref.end();
   return true;
 }
 // Le jeton d'API est un HMAC dont la clé doit rester inconnue des clients : un secret de 256 bits
 // tiré au premier démarrage et conservé en NVS, jamais dérivé d'une valeur publique comme le serverId.
+// Les secrets sont tirés dans settings.begin(), avant le démarrage du Wi-Fi : sans la radio, esp_random()
+// n'est un vrai générateur aléatoire que si la source d'entropie du bootloader (bruit de l'ADC SAR) est
+// activée le temps du tirage. Avec le Wi-Fi démarré elle est inutile (et ne doit pas être activée).
+static void fillRandom(uint32_t *buf, size_t count) {
+  const bool rfOff = WiFi.getMode() == WIFI_MODE_NULL;
+  if(rfOff) bootloader_random_enable();
+  esp_fill_random(buf, count * sizeof(uint32_t));
+  if(rfOff) bootloader_random_disable();
+}
 void SecuritySettings::ensureSecret() {
   if(strlen(this->secret) == 64) return;
-  for(uint8_t i = 0; i < 8; i++) {
-    uint32_t r = esp_random();
-    snprintf(&this->secret[i * 8], 9, "%08lx", (unsigned long)r);
-  }
+  uint32_t r[8];
+  fillRandom(r, 8);
+  for(uint8_t i = 0; i < 8; i++)
+    snprintf(&this->secret[i * 8], 9, "%08lx", (unsigned long)r[i]);
   this->secret[64] = '\0';
   pref.begin("SEC");
   pref.putString("secret", this->secret);
@@ -581,7 +616,7 @@ bool WifiSettings::begin() {
 bool WifiSettings::fromJSON(JsonObject &obj) {
   this->parseValueString(obj, "ssid", this->ssid, sizeof(this->ssid));
   this->parseSecretString(obj, "passphrase", this->passphrase, sizeof(this->passphrase));
-  if(obj["apPassphrase"].is<const char*>()) {
+  if(obj["apPassphrase"].is<const char*>() && strcmp(obj["apPassphrase"].as<const char*>(), SECRET_MASK) != 0) {
     const char *ap = obj["apPassphrase"].as<const char*>();
     size_t len = strlen(ap);
     if(len == 0 || (len >= 8 && len <= 63)) strlcpy(this->apPassphrase, ap, sizeof(this->apPassphrase));
@@ -594,23 +629,24 @@ bool WifiSettings::toJSON(JsonObject &obj) {
   obj["ssid"] = this->ssid;
   obj["passphrase"] = strlen(this->passphrase) > 0 ? SECRET_MASK : "";
   obj["hasPassphrase"] = strlen(this->passphrase) > 0;
-  obj["apPassphrase"] = this->apPassphrase;
+  obj["apPassphrase"] = strlen(this->apPassphrase) > 0 ? SECRET_MASK : "";
   obj["roaming"] = this->roaming;
   obj["hidden"] = this->hidden;
   return true;
 }
-void WifiSettings::toJSON(JsonResponse &json) {
+// La clé du point d'accès de secours n'est lisible qu'avec le droit de configuration (showApKey) : en
+// mode « configuration seule », /networksettings répond sans jeton et la masque.
+void WifiSettings::toJSON(JsonResponse &json, bool showApKey) {
   json.addElem("ssid", this->ssid);
   json.addElem("passphrase", strlen(this->passphrase) > 0 ? SECRET_MASK : "");
   json.addElem("hasPassphrase", strlen(this->passphrase) > 0);
-  json.addElem("apPassphrase", this->apPassphrase);
+  json.addElem("apPassphrase", showApKey || strlen(this->apPassphrase) == 0 ? this->apPassphrase : SECRET_MASK);
   json.addElem("roaming", this->roaming);
   json.addElem("hidden", this->hidden);
 }
 
 bool WifiSettings::save() {
   pref.begin("WIFI");
-  pref.clear();
   pref.putString("ssid", this->ssid);
   pref.putString("passphrase", this->passphrase);
   pref.putString("apPass", this->apPassphrase);
@@ -637,7 +673,9 @@ bool WifiSettings::load() {
 void WifiSettings::ensureApPassphrase() {
   if(strlen(this->apPassphrase) >= 8) return;
   static const char alphabet[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  for(uint8_t i = 0; i < 12; i++) this->apPassphrase[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
+  uint32_t r[12];
+  fillRandom(r, 12);
+  for(uint8_t i = 0; i < 12; i++) this->apPassphrase[i] = alphabet[r[i] % (sizeof(alphabet) - 1)];
   this->apPassphrase[12] = '\0';
   pref.begin("WIFI");
   pref.putString("apPass", this->apPassphrase);
@@ -749,7 +787,6 @@ bool EthernetSettings::usesPin(uint8_t pin) {
 }
 bool EthernetSettings::save() {
   pref.begin("ETH");
-  pref.clear();
   pref.putChar("boardType", this->boardType);
   pref.putChar("phyAddress", this->phyAddress);
   pref.putChar("phyType", static_cast<uint8_t>(this->phyType));

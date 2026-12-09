@@ -65,6 +65,16 @@ conn_types_t Network::preferredConnType() {
   }
 }
 void Network::processPendingEvents() {
+  // Pertes de liaison appliquées ici plutôt que dans la tâche d'événements, et seulement si elles
+  // concernent la connexion active : la perte du Wi-Fi de secours ne coupe pas l'Ethernet, ni l'inverse.
+  if(this->pendingWifiLost) {
+    this->pendingWifiLost = false;
+    if(this->connType != conn_types_t::ethernet) this->linkLost();
+  }
+  if(this->pendingEthLost) {
+    this->pendingEthLost = false;
+    if(this->connType != conn_types_t::wifi) this->linkLost();
+  }
   if(this->pendingEthConnected) {
     this->pendingEthConnected = false;
     // If the Wifi is connected then drop that connection
@@ -111,10 +121,13 @@ void Network::loop() {
   conn_types_t ctype = this->preferredConnType();
   this->connect(ctype); // Connection timeout handled in connect function as well as the opening of the Soft AP if needed.
   if(this->connecting()) return; // If we are currently attempting to connect to something then we need to bail here.
+  // Un balayage gêne le client attaché au point d'accès de secours : il n'est permis qu'une fois par
+  // AP_CLIENT_RETRY_INTERVAL (apClientStuck), sinon il était annulé puis relancé à chaque passage.
+  const bool apBusy = this->softAPOpened && WiFi.softAPgetStationNum() != 0 && !this->apClientStuck();
   if(_apScanning) {
     if(settings.WIFI.hidden ||                                    // This user has elected to use a hidden AP.
       (this->connected() && !settings.WIFI.roaming) ||            // We are already connected and should not be roaming.
-      (this->softAPOpened && WiFi.softAPgetStationNum() != 0 && !this->apClientStuck()) ||  // The Soft AP is open and a user is connected.
+      apBusy ||                                                   // The Soft AP is open and a user is connected.
       (ctype != conn_types_t::wifi)) {                            // The Ethernet link is up so we should ignore this scan.
       LOG_DLN("Cancelling WiFi STA Scan...");
       _apScanning = false;
@@ -138,6 +151,7 @@ void Network::loop() {
           }
         }
         _apScanning = false;
+        if(this->apClientSince != 0) this->apClientSince = millis(); // Prochaine tentative dans un intervalle.
       }
     }
   }
@@ -149,7 +163,7 @@ void Network::loop() {
       // going to continuously scan when there is no connection and our preferred connection is wifi.
       if(ctype == conn_types_t::wifi) {
         // Scan for an AP but only if we are not already scanning.
-        if(!_apScanning && WiFi.scanNetworks(true, false, true, 300, 0, settings.WIFI.ssid) == -1) {
+        if(!_apScanning && !apBusy && WiFi.scanNetworks(true, false, true, 300, 0, settings.WIFI.ssid) == -1) {
           _apScanning = true;
         }
       }
@@ -178,7 +192,13 @@ void Network::loop() {
   sockEmit.loop();
   mqtt.loop();
   if(settings.ssdpBroadcast && this->connected()) {
-    if(!SSDP.isStarted) SSDP.begin();
+    // Après un échec de listenMulticast, nouvel essai toutes les 30 s et non à chaque passage de loop().
+    // Le délai ne s'applique qu'après un échec : une échéance initialisée à 0 testée par reached()
+    // restait non atteinte entre 24,8 et 49,7 jours de fonctionnement.
+    if(!SSDP.isStarted && (!this->ssdpFailed || elapsed(this->ssdpFailedAt, 30000))) {
+      this->ssdpFailed = !SSDP.begin();
+      this->ssdpFailedAt = millis();
+    }
     if(SSDP.isStarted) SSDP.loop();
   }
   else if(!settings.ssdpBroadcast && SSDP.isStarted) SSDP.end();
@@ -266,6 +286,15 @@ void Network::setConnected(conn_types_t connType) {
     this->strength = WiFi.RSSI();
     this->channel = WiFi.channel();
     this->connectAttempts++;
+    // À chaque connexion, comme pour l'Ethernet : le bail DHCP a pu changer d'adresse (topic MQTT
+    // ipAddress, interface).
+    if(settings.IP.dhcp) {
+      settings.IP.ip = WiFi.localIP();
+      settings.IP.subnet = WiFi.subnetMask();
+      settings.IP.gateway = WiFi.gatewayIP();
+      settings.IP.dns1 = WiFi.dnsIP(0);
+      settings.IP.dns2 = WiFi.dnsIP(1);
+    }
   }
   else if(this->connType == conn_types_t::ethernet) {
     if(this->softAPOpened) {
@@ -289,13 +318,6 @@ void Network::setConnected(conn_types_t connType) {
       LOG_E(" (");
       LOG_E(this->strength);
       LOG_ELN("dbm)");
-      if(settings.IP.dhcp) {
-        settings.IP.ip = WiFi.localIP();
-        settings.IP.subnet = WiFi.subnetMask();
-        settings.IP.gateway = WiFi.gatewayIP();
-        settings.IP.dns1 = WiFi.dnsIP(0);
-        settings.IP.dns2 = WiFi.dnsIP(1);
-      }
     }
     else {
       LOG_E("Successfully Connected to Ethernet!!! ");
@@ -417,8 +439,9 @@ bool Network::connectWired() {
   else
     LOG_ILN("Connecting to Wired Ethernet");
   // ETH.begin() fuit de la mémoire à chaque appel : après un échec on attend 30 s avant de réessayer
-  // au lieu de le rappeler à chaque itération de loop().
-  if(!this->ethStarted && this->ethRetryAt != 0 && !reached(this->ethRetryAt)) return false;
+  // au lieu de le rappeler à chaque itération de loop(). On mesure le temps écoulé depuis l'échec
+  // plutôt qu'une échéance : une échéance périmée testée par reached() bloquerait ~24,8 jours.
+  if(!this->ethStarted && this->ethFailedAt != 0 && !elapsed(this->ethFailedAt, 30000)) return false;
   this->_connecting = true;
   this->connTarget = conn_types_t::ethernet;
   this->connType = conn_types_t::unset;
@@ -436,7 +459,7 @@ bool Network::connectWired() {
       LOG_ELN("Ethernet Begin failed");
       this->ethStarted = false;
       this->connectStart = millis();
-      this->ethRetryAt = millis() + 30000;
+      this->ethFailedAt = millis() | 1; // jamais 0, qui signifie « aucun échec »
       if(settings.connType == conn_types_t::ethernetpref) {
         this->wifiFallback = true;
         return connectWiFi();
@@ -475,25 +498,27 @@ void Network::updateHostname() {
   }
 }
 // Un client attaché au point d'accès de secours bloquait indéfiniment le retour sur le réseau
-// configuré : après AP_CLIENT_RETRY_INTERVAL on tente quand même la connexion.
+// configuré : après AP_CLIENT_RETRY_INTERVAL on tente quand même la connexion. L'état reste vrai le
+// temps d'un balayage complet ; la fin du balayage ou la tentative de connexion relance l'intervalle.
 bool Network::apClientStuck() {
   if(!this->softAPOpened || WiFi.softAPgetStationNum() == 0) {
     this->apClientSince = 0;
     return false;
   }
   if(this->apClientSince == 0) this->apClientSince = millis();
-  if(millis() - this->apClientSince < AP_CLIENT_RETRY_INTERVAL) return false;
-  this->apClientSince = millis();
-  return true;
+  return millis() - this->apClientSince >= AP_CLIENT_RETRY_INTERVAL;
 }
 bool Network::connectWiFi(const uint8_t *bssid, const int32_t channel) {
-  if(this->softAPOpened && WiFi.softAPgetStationNum() > 0 && !this->apClientStuck()) {
-    // There is a client connected to the soft AP.  We do not want to close out the connection.  While both the
-    // Soft AP and a wifi connection can coexist on ESP32 the performance is abysmal.
-    WiFi.disconnect(false);
-    this->_connecting = false;
-    this->connType = conn_types_t::unset;
-    return true;
+  if(this->softAPOpened && WiFi.softAPgetStationNum() > 0) {
+    if(!this->apClientStuck()) {
+      // There is a client connected to the soft AP.  We do not want to close out the connection.  While both the
+      // Soft AP and a wifi connection can coexist on ESP32 the performance is abysmal.
+      WiFi.disconnect(false);
+      this->_connecting = false;
+      this->connType = conn_types_t::unset;
+      return true;
+    }
+    this->apClientSince = millis(); // Tentative en cours : la suivante dans AP_CLIENT_RETRY_INTERVAL.
   }
   WiFi.setSleep(false);
   if(!settings.IP.dhcp) {
@@ -520,9 +545,10 @@ bool Network::connectWiFi(const uint8_t *bssid, const int32_t channel) {
   }
   else if(settings.WIFI.ssid[0] != '\0') {
     if(WiFi.status() == WL_CONNECTED && WiFi.SSID().compareTo(settings.WIFI.ssid) == 0) {
-      // If we are connected to the target SSID then just return.
+      // Déjà associé au bon SSID : GOT_IP ne sera pas renvoyé, la connexion est donc constatée ici.
+      // Attendre la fin du délai de connexion laissait connected() à false indéfiniment.
       this->disconnected = 0;
-      this->_connecting = true;
+      this->pendingWifiConnected = true;
       return true;
     }
     if(this->_connecting) return true;
@@ -568,6 +594,9 @@ bool Network::connect(conn_types_t ctype) {
     this->connectWired();
   }
   else if(ctype == conn_types_t::ap || (!this->connected() && elapsed(this->disconnectTime, CONNECT_TIMEOUT))) {
+    // Point d'accès jamais démarré (échec de softAP(), AP_START non reçu) : openingSoftAP n'était remis
+    // à false que par AP_START et l'ouverture n'était plus jamais retentée. Nouvel essai après le délai.
+    if(this->openingSoftAP && !this->softAPOpened && elapsed(this->disconnectTime, CONNECT_TIMEOUT)) this->openingSoftAP = false;
     if(!this->softAPOpened && !this->openingSoftAP) {
       this->disconnectTime = millis();
       this->openSoftAP();
@@ -621,7 +650,10 @@ bool Network::openSoftAP() {
   LOG_ILN("Turning the HotSpot On");
   esp_task_wdt_reset(); // Make sure we do not reboot here.
   // Appareil neuf (aucun réseau configuré) : point d'accès ouvert pour l'onboarding. Sinon la clé WPA2.
-  bool onboarding = strlen(settings.WIFI.ssid) == 0 && settings.connType == conn_types_t::unset;
+  // ConfigSettings::load() passe connType de unset à wifi dès le premier démarrage : un mode Wi-Fi
+  // sans SSID compte donc aussi comme non configuré. Un appareil en Ethernet garde la clé.
+  bool onboarding = strlen(settings.WIFI.ssid) == 0 &&
+    (settings.connType == conn_types_t::unset || settings.connType == conn_types_t::wifi);
   const char *apKey = onboarding ? nullptr : settings.WIFI.apPassphrase;
   if(apKey) LOG_IF("Fallback hotspot protected, passphrase: %s\n", apKey);
   WiFi.softAP(strlen(settings.hostname) > 0 ? settings.hostname : "ESPSomfy RTS", apKey);
@@ -640,8 +672,15 @@ bool Network::connecting() {
   if(this->_connecting && elapsed(this->connectStart, CONNECT_TIMEOUT)) this->_connecting = false;
   return this->_connecting; 
 }
-void Network::clearConnecting() { this->_connecting = false; }
-void Network::networkEvent(WiFiEvent_t event) {
+void Network::linkLost() {
+  this->connType = conn_types_t::unset;
+  this->disconnectTime = millis();
+  this->_connecting = false;
+}
+// Exécuté dans la tâche d'événements Wi-Fi : l'état de connexion lu et écrit par loop() n'est pas
+// modifié ici, les événements sont transmis par des drapeaux volatils traités dans processPendingEvents().
+void Network::networkEvent(arduino_event_t *evt) {
+  const arduino_event_id_t event = evt->event_id;
   switch(event) {
     case ARDUINO_EVENT_WIFI_READY:               LOG_DLN("(evt) WiFi interface ready"); break;
     case ARDUINO_EVENT_WIFI_SCAN_DONE:           
@@ -656,10 +695,11 @@ void Network::networkEvent(WiFiEvent_t event) {
     case ARDUINO_EVENT_WIFI_STA_STOP:            LOG_ILN("(evt) WiFi clients stopped"); break;
     case ARDUINO_EVENT_WIFI_STA_CONNECTED:       LOG_ILN("(evt) Connected to WiFi STA access point"); break;
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:    
-      LOG_IF("(evt) Disconnected from WiFi STA access point. Connecting: %d\n", net.connecting());
-      net.connType = conn_types_t::unset;
-      net.disconnectTime = millis();
-      net.clearConnecting();
+      LOG_IF("(evt) Disconnected from WiFi STA access point. Connecting: %d\n", net._connecting);
+      // Déconnexion volontaire (changeAP, nouvelle tentative du core) pendant une connexion en cours :
+      // elle concerne l'ancienne association et ne doit pas interrompre la nouvelle.
+      if(!(net._connecting && evt->event_info.wifi_sta_disconnected.reason == WIFI_REASON_ASSOC_LEAVE))
+        net.pendingWifiLost = true;
       break;
     case ARDUINO_EVENT_WIFI_STA_AUTHMODE_CHANGE: LOG_DLN("(evt) Authentication mode of STA access point has changed"); break;
     case ARDUINO_EVENT_WIFI_STA_GOT_IP:
@@ -676,9 +716,7 @@ void Network::networkEvent(WiFiEvent_t event) {
       break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
       LOG_ILN("(evt) Ethernet Disconnected");
-      net.connType = conn_types_t::unset;
-      net.disconnectTime = millis();
-      net.clearConnecting();
+      net.pendingEthLost = true;
       break;
     case ARDUINO_EVENT_ETH_START:               
       LOG_ILN("(evt) Ethernet Started"); 
@@ -686,7 +724,7 @@ void Network::networkEvent(WiFiEvent_t event) {
       break;
     case ARDUINO_EVENT_ETH_STOP:
       LOG_ILN("(evt) Ethernet Stopped");
-      net.connType = conn_types_t::unset;
+      net.pendingEthLost = true;
       net.ethStarted = false;
       break;
     case ARDUINO_EVENT_WIFI_AP_START:

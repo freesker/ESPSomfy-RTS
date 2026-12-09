@@ -128,7 +128,7 @@ void JsonFormatter::addElem(uint64_t lval) { sprintf(this->_numbuff, "%llu", (un
 */
 void JsonFormatter::addElem(bool bval) { strcpy(this->_numbuff, bval ? "true" : "false"); this->_appendNumber(nullptr); }
 
-void JsonFormatter::addElem(const char *name, float fval) { sprintf(this->_numbuff, "%.4f", fval); this->_appendNumber(name); }
+void JsonFormatter::addElem(const char *name, float fval) { snprintf(this->_numbuff, sizeof(this->_numbuff), "%.4f", fval); this->_appendNumber(name); }
 void JsonFormatter::addElem(const char *name, int8_t nval) { sprintf(this->_numbuff, "%d", nval); this->_appendNumber(name); }
 void JsonFormatter::addElem(const char *name, uint8_t nval) { sprintf(this->_numbuff, "%u", nval); this->_appendNumber(name); }
 void JsonFormatter::addElem(const char *name, int32_t nval) { sprintf(this->_numbuff, "%ld", (long)nval); this->_appendNumber(name); }
@@ -154,59 +154,40 @@ void JsonFormatter::_safecat(const char *val, bool escape) {
   if(escape) strcat(this->buff, "\"");
 }
 void JsonFormatter::_appendNumber(const char *name) { this->appendElem(name); this->_safecat(this->_numbuff); } 
+// Séquence d'échappement courte (\" \/ \\ \b \f \n \r \t) du caractère, 0 s'il n'en a pas.
+static char jsonEscapeChar(unsigned char c) {
+  switch(c) {
+    case '"': return '"';
+    case '/': return '/';
+    case '\\': return '\\';
+    case '\b': return 'b';
+    case '\f': return 'f';
+    case '\n': return 'n';
+    case '\r': return 'r';
+    case '\t': return 't';
+  }
+  return 0;
+}
 uint32_t JsonFormatter::calcEscapedLength(const char *raw) {
   uint32_t len = 0;
   for(size_t i = 0; raw[i] != '\0'; i++) { // l'ancienne boucle lisait raw[strlen] et sautait raw[0]
-    switch(raw[i]) {
-      case '"':
-      case '/':
-      case '\b':
-      case '\f':
-      case '\n':
-      case '\r':
-      case '\t':
-      case '\\':
-        len += 2;
-        break;
-      default:
-        len++;
-        break;
-    }
+    unsigned char c = raw[i];
+    if(jsonEscapeChar(c)) len += 2;
+    else if(c < 0x20) len += 6; // autres caractères de contrôle : \u00XX
+    else len++;
   }
   return len;
 }
+// Ajoute raw échappé à la fin de la chaîne escaped, qui doit être terminée et avoir la place
+// donnée par calcEscapedLength.
 void JsonFormatter::escapeString(const char *raw, char *escaped) {
-  for(uint32_t i = 0; i < strlen(raw); i++) {
-    switch(raw[i]) {
-      case '"':
-        strcat(escaped, "\\\"");
-        break;
-      case '/':
-        strcat(escaped, "\\/");
-        break;
-      case '\b':
-        strcat(escaped, "\\b");
-        break;
-      case '\f':
-        strcat(escaped, "\\f");
-        break;
-      case '\n':
-        strcat(escaped, "\\n");
-        break;
-      case '\r':
-        strcat(escaped, "\\r");
-        break;
-      case '\t':
-        strcat(escaped, "\\t");
-        break;
-      case '\\':
-        strcat(escaped, "\\\\");
-        break;
-      default:
-        size_t len = strlen(escaped);
-        escaped[len] = raw[i];
-        escaped[len+1] = 0x00;
-        break;
-    }
+  char *out = escaped + strlen(escaped);
+  for(size_t i = 0; raw[i] != '\0'; i++) {
+    unsigned char c = raw[i];
+    char e = jsonEscapeChar(c);
+    if(e) { *out++ = '\\'; *out++ = e; }
+    else if(c < 0x20) out += sprintf(out, "\\u%04x", c);
+    else *out++ = c;
   }
+  *out = '\0';
 }

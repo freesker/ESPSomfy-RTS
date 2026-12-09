@@ -45,7 +45,10 @@ void Web::startup() {
   LOG_DLN("Launching web server...");
 }
 void Web::loop() {
+  // Chaque serveur peut attendre jusqu'à HTTP_MAX_POST_WAIT (5 s) un client lent : sans remise à zéro
+  // entre les deux, leurs attentes cumulées dépassaient le watchdog de 7 s.
   server.handleClient();
+  esp_task_wdt_reset();
   apiServer.handleClient();
   yield();
 }
@@ -79,6 +82,14 @@ static void sendError(WebServer &server, int code, const char *desc) {
   snprintf(g_content, sizeof(g_content), "{\"status\":\"ERROR\",\"desc\":\"%s\"}", desc);
   server.send(code, _encoding_json, g_content);
 }
+// Argument entier de la requête, ou bad s'il n'est pas un nombre compris entre lo et hi : un atoi rangé
+// directement dans un uint8_t repliait 257 sur 1 et agissait sur un autre volet.
+static int argInt(WebServer &server, const char *name, int lo, int hi, int bad) {
+  String s = server.arg(name);
+  char *end;
+  long v = strtol(s.c_str(), &end, 10);
+  return (end == s.c_str() || v < lo || v > hi) ? bad : (int)v;
+}
 void Web::handleDeserializationError(WebServer &server, DeserializationError &err) {
     switch (err.code()) {
     case DeserializationError::NoMemory:
@@ -93,6 +104,13 @@ void Web::handleDeserializationError(WebServer &server, DeserializationError &er
 #define LOGIN_MAX_FAILURES 5
 #define STATIC_CACHE_SECONDS 604800UL // 7 jours : les URL des ressources portent la version (?v=), l'ETag couvre le reste.
 #define LOGIN_LOCK_MS 60000UL
+#define LOGIN_SLOTS 4
+struct login_attempts_t {
+  uint32_t ip;
+  uint8_t failures;
+  uint32_t lastFailure;
+};
+static login_attempts_t loginAttempts[LOGIN_SLOTS];
 static bool constantTimeEquals(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   uint8_t diff = (uint8_t)(la != lb);
@@ -190,10 +208,54 @@ bool Web::beginFlashUpload(WebServer &server, int partition) {
     this->uploadAuthorized = false;
     return false;
   }
+  if(partition == U_SPIFFS) {
+    // Comme pour l'OTA GitHub : pas d'accès au système de fichiers par une instance montée dont les
+    // caches ne reflètent plus la partition en cours d'écrasement.
+    git.lockFS = true;
+    unmountForFilesystemUpdate();
+  }
   somfy.transceiver.end(); // Shut down the radio so we do not get any interrupts during this process.
   mqtt.end();
   this->beginUploadDigest();
   return true;
+}
+// Échec ou abandon d'un flashage : seul le succès redémarre l'appareil, la radio et MQTT arrêtés par
+// beginFlashUpload repartent donc ici. Les morceaux suivants de l'upload sont ignorés.
+void Web::abortFlashUpload() {
+  Update.abort();
+  this->uploadAuthorized = false;
+  if(somfy.transceiver.config.radioInit) somfy.transceiver.enableReceive();
+  mqtt.begin();
+}
+// Fin de l'écriture de l'image LittleFS, réussie ou non : le système de fichiers est remonté (reformaté
+// s'il est illisible) avant de régénérer shades.cfg depuis l'état en mémoire.
+void Web::endFilesystemUpload() {
+  if(git.lockFS) {
+    remountAfterFilesystemUpdate();
+    git.lockFS = false;
+  }
+  somfy.commit();
+}
+// Résultat du téléversement qui vient de se terminer, lu une seule fois par le gestionnaire final :
+// les indicateurs sont partagés par toutes les routes d'upload et un succès périmé ne doit pas valoir
+// pour une requête suivante sans fichier (réponse 200 et redémarrage sans rien avoir flashé).
+static bool takeUploadResult(bool *rejected = nullptr) {
+  bool ok = webServer.uploadSuccess;
+  if(rejected) *rejected = webServer.uploadRejected;
+  webServer.uploadSuccess = webServer.uploadRejected = webServer.uploadAuthorized = false;
+  return ok;
+}
+// Ajoute un morceau téléversé à /shades.tmp. Une écriture incomplète (système de fichiers plein)
+// abandonne le transfert : le fichier tronqué est supprimé et les morceaux suivants ignorés.
+static void appendShadesTmp(HTTPUpload &upload) {
+  File fup = LittleFS.open("/shades.tmp", "a");
+  size_t written = fup ? fup.write(upload.buf, upload.currentSize) : 0;
+  fup.close();
+  if(written != upload.currentSize) {
+    LOG_ELN("Error writing /shades.tmp");
+    LittleFS.remove("/shades.tmp");
+    webServer.uploadAuthorized = false;
+  }
 }
 void Web::handleLogin(WebServer &server) {
     StaticJsonDocument<256> doc;
@@ -210,22 +272,29 @@ void Web::handleLogin(WebServer &server) {
       server.send(200, _encoding_json, g_content);
       return;
     }
-    // Limitation des tentatives : après LOGIN_MAX_FAILURES échecs, /login est verrouillé LOGIN_LOCK_MS.
-    static uint8_t loginFailures = 0;
-    static uint32_t loginLockUntil = 0;
-    if(loginFailures >= LOGIN_MAX_FAILURES) {
-      if((int32_t)(millis() - loginLockUntil) < 0) {
-        obj["success"] = false;
-        obj["msg"] = "Too many failed attempts, try again later";
-        serializeJson(doc, g_content);
-        server.send(429, _encoding_json, g_content);
-        return;
-      }
-      loginFailures = 0;
+    // Limitation des tentatives par adresse : après LOGIN_MAX_FAILURES échecs, /login est verrouillé
+    // LOGIN_LOCK_MS pour cette adresse seulement, un tiers ne peut donc plus bloquer tout le monde.
+    // Une entrée est libérée LOGIN_LOCK_MS après son dernier échec ; si toutes sont occupées, la
+    // tentative est refusée plutôt que d'effacer le compteur d'une autre adresse.
+    uint32_t ip = (uint32_t)server.client().remoteIP();
+    login_attempts_t *la = nullptr;
+    for(uint8_t i = 0; i < LOGIN_SLOTS; i++) {
+      login_attempts_t *a = &loginAttempts[i];
+      if(a->failures && elapsed(a->lastFailure, LOGIN_LOCK_MS)) a->failures = 0;
+      if(a->failures == 0) { if(!la) la = a; }
+      else if(a->ip == ip) { la = a; break; }
     }
+    if(!la || la->failures >= LOGIN_MAX_FAILURES) {
+      obj["success"] = false;
+      obj["msg"] = "Too many failed attempts, try again later";
+      serializeJson(doc, g_content);
+      server.send(429, _encoding_json, g_content);
+      return;
+    }
+    la->ip = ip;
     char username[33] = "";
     char password[33] = "";
-    char pin[5] = "";
+    char pin[33] = ""; // plus grand que le PIN : une saisie trop longue est refusée, pas tronquée
     memset(username, 0x00, sizeof(username));
     memset(password, 0x00, sizeof(password));
     memset(pin, 0x00, sizeof(pin));
@@ -238,9 +307,11 @@ void Web::handleLogin(WebServer &server) {
       }
       else {
           JsonObject objin = docin.as<JsonObject>();
-          if(objin.containsKey("username") && objin["username"]) strlcpy(username, objin["username"], sizeof(username));
-          if(objin.containsKey("password") && objin["password"]) strlcpy(password, objin["password"], sizeof(password));
-          if(objin.containsKey("pin") && objin["pin"]) strlcpy(pin, objin["pin"], sizeof(pin));
+          // « | "" » : une valeur absente ou qui n'est pas une chaîne (nombre, booléen, objet) donne "",
+          // jamais un pointeur nul passé à strlcpy.
+          strlcpy(username, objin["username"] | "", sizeof(username));
+          strlcpy(password, objin["password"] | "", sizeof(password));
+          strlcpy(pin, objin["pin"] | "", sizeof(pin));
       }
     }
     else {
@@ -271,8 +342,11 @@ void Web::handleLogin(WebServer &server) {
         obj["apiKey"] = token;
       }
     }
-    if(obj["success"].as<bool>()) loginFailures = 0;
-    else if(++loginFailures >= LOGIN_MAX_FAILURES) loginLockUntil = millis() + LOGIN_LOCK_MS;
+    if(obj["success"].as<bool>()) la->failures = 0;
+    else {
+      la->failures++;
+      la->lastFailure = millis();
+    }
     serializeJson(doc, g_content);
     server.send(200, _encoding_json, g_content);
     return;
@@ -319,6 +393,9 @@ void Web::handleController(WebServer &server) {
     resp.beginObject("version");
     git.toJSON(resp);
     resp.endObject();
+    // Route appelée sans clé par l'intégration Home Assistant (port 8081) : on garde volets, groupes et
+    // pièces, mais un client non authentifié ne reçoit pas les codes tournants.
+    SomfyRemote::hideRollingCodes = !this->hasValidToken(server, false);
     resp.beginArray("rooms");
     somfy.toJSONRooms(resp);
     resp.endArray();
@@ -411,11 +488,11 @@ void Web::handleShadeCommand(WebServer& server) {
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
     if (server.hasArg("shadeId")) {
-      shadeId = atoi(server.arg("shadeId").c_str());
+      shadeId = argInt(server, "shadeId", 0, 255, 255);
       if (server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-      else if (server.hasArg("target")) target = atoi(server.arg("target").c_str());
-      if (server.hasArg("repeat")) repeat = atoi(server.arg("repeat").c_str());
-      if(server.hasArg("stepSize")) stepSize = atoi(server.arg("stepSize").c_str());
+      else if (server.hasArg("target")) target = argInt(server, "target", 0, 100, 101);
+      if (server.hasArg("repeat")) repeat = argInt(server, "repeat", 0, 127, -1);
+      if(server.hasArg("stepSize")) stepSize = argInt(server, "stepSize", 0, 255, 0);
     }
     else if (server.hasArg("plain")) {
       LOG_DLN("Sending Shade Command");
@@ -474,11 +551,11 @@ void Web::handleRepeatCommand(WebServer& server) {
   int8_t repeat = -1;
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
-    if(server.hasArg("shadeId")) shadeId = atoi(server.arg("shadeId").c_str());
-    else if(server.hasArg("groupId")) groupId = atoi(server.arg("groupId").c_str());
+    if(server.hasArg("shadeId")) shadeId = argInt(server, "shadeId", 0, 255, 255);
+    else if(server.hasArg("groupId")) groupId = argInt(server, "groupId", 0, 255, 255);
     if(server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-    if(server.hasArg("repeat")) repeat = atoi(server.arg("repeat").c_str());
-    if(server.hasArg("stepSize")) stepSize = atoi(server.arg("stepSize").c_str());
+    if(server.hasArg("repeat")) repeat = argInt(server, "repeat", 0, 127, -1);
+    if(server.hasArg("stepSize")) stepSize = argInt(server, "stepSize", 0, 255, 0);
     if(shadeId == 255 && groupId == 255 && server.hasArg("plain")) {
       DynamicJsonDocument doc(512);
       DeserializationError err = deserializeJson(doc, server.arg("plain"));
@@ -544,6 +621,7 @@ void Web::handleRepeatCommand(WebServer& server) {
       //serializeJson(sdoc, g_content);
       //server.send(200, _encoding_json, g_content);
     }
+    else sendError(server, 400, "No shade or group id was supplied.");
   }
   else {
     sendError(server, 405, "Invalid Http method");
@@ -558,10 +636,10 @@ void Web::handleGroupCommand(WebServer &server) {
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
     if (server.hasArg("groupId")) {
-      groupId = atoi(server.arg("groupId").c_str());
+      groupId = argInt(server, "groupId", 0, 255, 255);
       if (server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-      if(server.hasArg("repeat")) repeat = atoi(server.arg("repeat").c_str());
-      if(server.hasArg("stepSize")) stepSize = atoi(server.arg("stepSize").c_str());
+      if(server.hasArg("repeat")) repeat = argInt(server, "repeat", 0, 127, -1);
+      if(server.hasArg("stepSize")) stepSize = argInt(server, "stepSize", 0, 255, 0);
     }
     else if (server.hasArg("plain")) {
       LOG_DLN("Sending Group Command");
@@ -615,9 +693,9 @@ void Web::handleTiltCommand(WebServer &server) {
   somfy_commands command = somfy_commands::My;
   if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
     if (server.hasArg("shadeId")) {
-      shadeId = atoi(server.arg("shadeId").c_str());
+      shadeId = argInt(server, "shadeId", 0, 255, 255);
       if (server.hasArg("command")) command = translateSomfyCommand(server.arg("command"));
-      else if(server.hasArg("target")) target = atoi(server.arg("target").c_str());
+      else if(server.hasArg("target")) target = argInt(server, "target", 0, 100, 101);
     }
     else if (server.hasArg("plain")) {
       LOG_DLN("Sending Shade Tilt Command");
@@ -670,7 +748,7 @@ void Web::handleRoom(WebServer &server) {
   HTTPMethod method = server.method();
   if (method == HTTP_GET) {
     if (server.hasArg("roomId")) {
-      int roomId = atoi(server.arg("roomId").c_str());
+      int roomId = argInt(server, "roomId", 0, 255, 255);
       SomfyRoom* room = somfy.getRoomById(roomId);
       if (room) {
         JsonResponse resp;
@@ -731,7 +809,7 @@ void Web::handleShade(WebServer &server) {
   HTTPMethod method = server.method();
   if (method == HTTP_GET) {
     if (server.hasArg("shadeId")) {
-      int shadeId = atoi(server.arg("shadeId").c_str());
+      int shadeId = argInt(server, "shadeId", 0, 255, 255);
       SomfyShade* shade = somfy.getShadeById(shadeId);
       if (shade) {
         JsonResponse resp;
@@ -762,7 +840,7 @@ void Web::handleShade(WebServer &server) {
         if (obj.containsKey("shadeId")) {
           SomfyShade* shade = somfy.getShadeById(obj["shadeId"]);
           if (shade) {
-            uint8_t err = shade->fromJSON(obj);
+            int8_t err = shade->fromJSON(obj);
             if(err == 0) {
               shade->save();
               JsonResponse resp;
@@ -792,7 +870,7 @@ void Web::handleGroup(WebServer &server) {
   HTTPMethod method = server.method();
   if (method == HTTP_GET) {
     if (server.hasArg("groupId")) {
-      int groupId = atoi(server.arg("groupId").c_str());
+      int groupId = argInt(server, "groupId", 0, 255, 255);
       SomfyGroup* group = somfy.getGroupById(groupId);
       if (group) {
         JsonResponse resp;
@@ -823,7 +901,7 @@ void Web::handleGroup(WebServer &server) {
         if (obj.containsKey("groupId")) {
           SomfyGroup* group = somfy.getGroupById(obj["groupId"]);
           if (group) {
-            group->fromJSON(obj);
+            if(!group->fromJSON(obj)) { sendError(server, 400, "Invalid group data."); return; }
             group->save();
             JsonResponse resp;
             resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -869,6 +947,9 @@ void Web::handleDiscovery(WebServer &server) {
     resp.addElem("min", ESP.getMinFreeHeap());
     resp.addElem("total", ESP.getHeapSize());
     resp.endObject();
+    // Route appelée sans clé par l'intégration Home Assistant (port 8081) : on garde volets, groupes et
+    // pièces, mais un client non authentifié ne reçoit pas les codes tournants.
+    SomfyRemote::hideRollingCodes = !this->hasValidToken(server, false);
     resp.beginArray("rooms");
     somfy.toJSONRooms(resp);
     resp.endArray();
@@ -880,6 +961,7 @@ void Web::handleDiscovery(WebServer &server) {
     resp.endArray();
     resp.endObject();
     resp.endResponse();
+    SomfyRemote::hideRollingCodes = false;
     net.needsBroadcast = true;
   }
   else
@@ -910,8 +992,9 @@ void Web::handleBackup(WebServer &server, bool attach) {
     server.sendHeader(F("Access-Control-Expose-Headers"), F("Content-Disposition"));
   }
   LOG_DLN("Saving current shade information");
-  somfy.writeBackup();
-  File file = LittleFS.open("/controller.backup", "r");
+  // Sans écriture réussie, controller.backup serait une version antérieure : ne pas la servir.
+  File file;
+  if(somfy.writeBackup()) file = LittleFS.open("/controller.backup", "r");
   if (!file) {
     LOG_ELN("Error opening shades.cfg");
     server.send(500, _encoding_text, "shades.cfg");
@@ -922,9 +1005,9 @@ void Web::handleBackup(WebServer &server, bool attach) {
 }
 void Web::handleSetPositions(WebServer &server) {
   if(!this->isAuthenticated(server, false)) return;
-  uint8_t shadeId = (server.hasArg("shadeId")) ? atoi(server.arg("shadeId").c_str()) : 255;
-  int pos = (server.hasArg("position")) ? atoi(server.arg("position").c_str()) : -1;
-  int tiltPos = (server.hasArg("tiltPosition")) ? atoi(server.arg("tiltPosition").c_str()) : -1;
+  uint8_t shadeId = (server.hasArg("shadeId")) ? argInt(server, "shadeId", 0, 255, 255) : 255;
+  int pos = (server.hasArg("position")) ? argInt(server, "position", 0, 100, 101) : -1;
+  int tiltPos = (server.hasArg("tiltPosition")) ? argInt(server, "tiltPosition", 0, 100, 101) : -1;
   if(server.hasArg("plain")) {
     DynamicJsonDocument doc(512);
     DeserializationError err = deserializeJson(doc, server.arg("plain"));
@@ -946,8 +1029,9 @@ void Web::handleSetPositions(WebServer &server) {
   if(shadeId != 255) {
     SomfyShade *shade = somfy.getShadeById(shadeId);
     if(shade) {
-      if(pos >= 0) shade->target = shade->currentPos = pos;
-      if(tiltPos >= 0 && shade->tiltType != tilt_types::none) shade->tiltTarget = shade->currentTiltPos = tiltPos;
+      // Positions dans le repère affiché (inversé pour un volet flipPosition), comme les autres routes.
+      if(pos >= 0) shade->target = shade->currentPos = shade->transformPosition(pos);
+      if(tiltPos >= 0 && shade->tiltType != tilt_types::none) shade->tiltTarget = shade->currentTiltPos = shade->transformPosition(tiltPos);
       shade->emitState();
       JsonResponse resp;
       resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -965,11 +1049,11 @@ void Web::handleSetPositions(WebServer &server) {
 }
 void Web::handleSetSensor(WebServer &server) {
   if(!this->isAuthenticated(server, false)) return;
-  uint8_t shadeId = (server.hasArg("shadeId")) ? atoi(server.arg("shadeId").c_str()) : 255;
-  uint8_t groupId = (server.hasArg("groupId")) ? atoi(server.arg("groupId").c_str()) : 255;
+  uint8_t shadeId = (server.hasArg("shadeId")) ? argInt(server, "shadeId", 0, 255, 255) : 255;
+  uint8_t groupId = (server.hasArg("groupId")) ? argInt(server, "groupId", 0, 255, 255) : 255;
   int8_t sunny = (server.hasArg("sunny")) ? toBoolean(server.arg("sunny").c_str(), false) ? 1 : 0 : -1;
   int8_t windy = (server.hasArg("windy")) ? atoi(server.arg("windy").c_str()) : -1;
-  int8_t repeat = (server.hasArg("repeat")) ? atoi(server.arg("repeat").c_str()) : -1;
+  int8_t repeat = (server.hasArg("repeat")) ? argInt(server, "repeat", 0, 127, -1) : -1;
   if(server.hasArg("plain")) {
     DynamicJsonDocument doc(512);
     DeserializationError err = deserializeJson(doc, server.arg("plain"));
@@ -1054,18 +1138,26 @@ void Web::handleDownloadFirmware(WebServer &server) {
     return;
   }
   GitRelease *rel = nullptr;
-  const char *ver = server.arg("ver").c_str();
+  String verArg = server.arg("ver"); // arg() renvoie une copie : elle doit vivre tant que ver est lu.
+  const char *ver = verArg.c_str();
   if(strcmp(ver, "latest") == 0) rel = &repo->releases[0];
   else if(strcmp(ver, "main") == 0) rel = &repo->releases[GIT_MAX_RELEASES];
   else {
     for(uint8_t i = 0; i < GIT_MAX_RELEASES; i++) {
       if(repo->releases[i].id == 0) continue;
-      if(strcmp(repo->releases[i].name, ver) == 0) rel = &repo->releases[i];
+      // L'interface envoie le tag (version.name) ; le titre reste accepté pour les clients existants.
+      if(strcmp(repo->releases[i].version.name, ver) == 0 || strcmp(repo->releases[i].name, ver) == 0) rel = &repo->releases[i];
     }
   }
   if(!rel || rel->id == 0) {
     delete repo;
     sendError(server, 404, "Release not found in repo.");
+    return;
+  }
+  // Le firmware n'est flashé que si l'image du système de fichiers est publiée avec lui.
+  if(!rel->main && !rel->hasFS) {
+    delete repo;
+    sendError(server, 409, "Release has no filesystem image.");
     return;
   }
   JsonResponse resp;
@@ -1074,7 +1166,8 @@ void Web::handleDownloadFirmware(WebServer &server) {
   rel->toJSON(resp);
   resp.endObject();
   resp.endResponse();
-  strlcpy(git.targetRelease, rel->name, sizeof(git.targetRelease));
+  // L'URL de téléchargement GitHub (/releases/download/<tag>/) attend le tag, pas le titre de la release.
+  strlcpy(git.targetRelease, rel->main ? rel->name : rel->version.name, sizeof(git.targetRelease));
   strlcpy(git.targetFwDigest, rel->fwDigest, sizeof(git.targetFwDigest));
   strlcpy(git.targetFsDigest, rel->fsDigest, sizeof(git.targetFsDigest));
   git.status = GIT_AWAITING_UPDATE;
@@ -1117,7 +1210,7 @@ void Web::handleReboot(WebServer &server) {
     server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully started reboot\"}");
   }
   else {
-    server.send(201, _encoding_json, "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+    sendError(server, 405, "Invalid Http method");
   }
 }
 void Web::begin() {
@@ -1161,6 +1254,12 @@ void Web::begin() {
   server.on("/loginContext", []() { webServer.handleLoginContext(server); });
   server.on("/getReleases", []() {
     if(!webServer.isAuthenticated(server, true)) return;
+    // Pendant un téléchargement, webServer.loop() est rappelé depuis GitOTA : une seconde session TLS
+    // et 8 Ko de JSON s'ajouteraient à ceux de la mise à jour en cours.
+    if(git.status != GIT_STATUS_READY) {
+      sendError(server, 409, "An update is already in progress");
+      return;
+    }
     GitRepo *repo = new GitRepo();
     if(!repo) {
       sendError(server, 500, "Out of memory");
@@ -1187,14 +1286,18 @@ void Web::begin() {
     if(!webServer.isAuthenticated(server, true)) return;
     // If we are currently downloading the filesystem we cannot cancel.
     if(!git.lockFS) {
-      git.status = GIT_UPDATE_CANCELLING;
+      // Hors mise à jour en attente ou en cours, il n'y a rien à annuler : l'état reste inchangé.
+      const bool active = git.status == GIT_AWAITING_UPDATE || git.status == GIT_UPDATING;
+      if(active) git.status = GIT_UPDATE_CANCELLING;
+      // Récupération acceptée mais pas encore commencée : rien à interrompre, l'updater revient au repos.
+      else if(git.status == GIT_AWAITING_RECOVERY) git.status = GIT_STATUS_READY;
       JsonResponse resp;
       resp.beginResponse(&server, g_content, sizeof(g_content));
       resp.beginObject();
       git.toJSON(resp);
       resp.endObject();
       resp.endResponse();
-      git.cancelled = true;
+      if(active) git.cancelled = true;
     }
     else {
       sendError(server, 409, "Cannot cancel during filesystem update.");
@@ -1202,9 +1305,10 @@ void Web::begin() {
   });
   server.on("/backup", []() { webServer.handleBackup(server, true); });
   server.on("/restore", HTTP_POST, []() {
+    bool uploaded = takeUploadResult();
     if(!webServer.isAuthenticated(server, true)) return;
     server.sendHeader("Connection", "close");
-    if(!webServer.uploadSuccess) {
+    if(!uploaded) {
       LittleFS.remove("/shades.tmp");
       sendError(server, 400, "No backup file was uploaded");
       return;
@@ -1250,16 +1354,11 @@ void Web::begin() {
         File fup = LittleFS.open("/shades.tmp", "w");
         fup.close();
       }
-      else if (upload.status == UPLOAD_FILE_WRITE) {
-        File fup = LittleFS.open("/shades.tmp", "a");
-        //upload.buf[upload.currentSize] = 0x00;
-        //LOG_D((char *)upload.buf);
-        fup.write(upload.buf, upload.currentSize);
-        fup.close();
-      }
+      else if (upload.status == UPLOAD_FILE_WRITE) appendShadesTmp(upload);
       else if (upload.status == UPLOAD_FILE_END) {
         webServer.uploadSuccess = true;
       }
+      else if (upload.status == UPLOAD_FILE_ABORTED) LittleFS.remove("/shades.tmp"); // le gestionnaire final ne sera pas appelé
 
     });
   server.on("/index.js", []() { webServer.handleStaticFile(server, "/index.js", "text/javascript", STATIC_CACHE_SECONDS); });
@@ -1376,9 +1475,15 @@ void Web::begin() {
         }
         else {
           LOG_DLN("Adding shade");
-          shade = somfy.addShade(obj);
+          int8_t code = 0;
+          shade = somfy.addShade(obj, &code);
           if (!shade) {
-            sendError(server, 500, "Error adding shade.");
+            if(code != 0) {
+              // Même réponse que /saveShade, pour que l'interface affiche le motif du refus.
+              snprintf(g_content, sizeof(g_content), "{\"status\":\"DATA\",\"desc\":\"Data Error.\", \"code\":%d}", code);
+              server.send(500, _encoding_json, g_content);
+            }
+            else sendError(server, 500, "Error adding shade.");
             return;
           }
         }
@@ -1443,7 +1548,7 @@ void Web::begin() {
     HTTPMethod method = server.method();
     if (method == HTTP_GET || method == HTTP_POST) {
       if (server.hasArg("groupId")) {
-        int groupId = atoi(server.arg("groupId").c_str());
+        int groupId = argInt(server, "groupId", 0, 255, 255);
         SomfyGroup* group = somfy.getGroupById(groupId);
         if (group) {
           JsonResponse resp;
@@ -1478,6 +1583,7 @@ void Web::begin() {
         sendError(server, 400, "You must supply a valid group id.");
       }
     }
+    else sendError(server, 405, "Invalid Http method");
     
     });
   server.on("/saveRoom", []() {
@@ -1514,6 +1620,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No room object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
   });
 
   server.on("/saveShade", []() {
@@ -1557,6 +1664,7 @@ void Web::begin() {
       }
       else { sendError(server, 400, "No shade object supplied."); return; }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/saveGroup", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1576,7 +1684,7 @@ void Web::begin() {
           if (obj.containsKey("groupId")) {
             SomfyGroup* group = somfy.getGroupById(obj["groupId"]);
             if (group) {
-              group->fromJSON(obj);
+              if(!group->fromJSON(obj)) { sendError(server, 400, "Invalid group data."); return; }
               group->save();
               JsonResponse resp;
               resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -1592,6 +1700,7 @@ void Web::begin() {
       }
       else { sendError(server, 400, "No group object supplied."); return; }
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/setMyPosition", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1601,9 +1710,9 @@ void Web::begin() {
     int8_t tilt = -1;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("shadeId")) {
-        shadeId = atoi(server.arg("shadeId").c_str());
-        if(server.hasArg("pos")) pos = atoi(server.arg("pos").c_str());
-        if(server.hasArg("tilt")) tilt = atoi(server.arg("tilt").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
+        if(server.hasArg("pos")) pos = argInt(server, "pos", 0, 100, -1);
+        if(server.hasArg("tilt")) tilt = argInt(server, "tilt", 0, 100, -1);
       }
       else if (server.hasArg("plain")) {
         DynamicJsonDocument doc(256);
@@ -1624,7 +1733,9 @@ void Web::begin() {
       SomfyShade* shade = somfy.getShadeById(shadeId);
       if (shade) {
         // Send the command to the shade.
-        if(tilt < 0) tilt = shade->myPos;
+        // Sans tilt fourni : celui de la position My (sinon le tilt courant), dans le repère affiché
+        // comme les paramètres. La position de levage My était utilisée par erreur.
+        if(tilt < 0) tilt = shade->transformPosition(shade->myTiltPos >= 0 ? shade->myTiltPos : shade->currentTiltPos);
         if(shade->tiltType == tilt_types::none) tilt = -1;
         if(pos >= 0 && pos <= 100)
           shade->setMyPosition(shade->transformPosition(pos), shade->transformPosition(tilt));
@@ -1663,8 +1774,10 @@ void Web::begin() {
         }
       }
       else if (server.hasArg("shadeId")) {
-        shadeId = atoi(server.arg("shadeId").c_str());
-        rollingCode = atoi(server.arg("rollingCode").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
+        int rc = argInt(server, "rollingCode", 0, 0xFFFF, -1);
+        if(rc < 0) { sendError(server, 400, "rollingCode must be between 0 and 65535"); return; }
+        rollingCode = rc;
       }
       SomfyShade* shade = nullptr;
       if (shadeId != 255) shade = somfy.getShadeById(shadeId);
@@ -1681,6 +1794,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/setPaired", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1700,7 +1814,7 @@ void Web::begin() {
       }
     }
     else if (server.hasArg("shadeId"))
-      shadeId = atoi(server.arg("shadeId").c_str());
+      shadeId = argInt(server, "shadeId", 0, 255, 255);
     if(server.hasArg("paired"))
       paired = toBoolean(server.arg("paired").c_str(), false);
     SomfyShade* shade = nullptr;
@@ -1738,7 +1852,7 @@ void Web::begin() {
         }
       }
       else if (server.hasArg("shadeId"))
-        shadeId = atoi(server.arg("shadeId").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
       SomfyShade* shade = nullptr;
       if (shadeId != 255) shade = somfy.getShadeById(shadeId);
       if (!shade) {
@@ -1759,6 +1873,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/linkRepeater", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1794,6 +1909,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/unlinkRepeater", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1829,6 +1945,7 @@ void Web::begin() {
         resp.endResponse();
       }
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   
   server.on("/unlinkRemote", []() {
@@ -1854,6 +1971,7 @@ void Web::begin() {
               }
               else {
                 sendError(server, 400, "Remote address not provided.");
+                return;
               }
               JsonResponse resp;
               resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -1869,6 +1987,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No remote object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/linkRemote", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1894,6 +2013,7 @@ void Web::begin() {
               }
               else {
                 sendError(server, 400, "Remote address not provided.");
+                return;
               }
               JsonResponse resp;
               resp.beginResponse(&server, g_content, sizeof(g_content));
@@ -1909,6 +2029,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No remote object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/linkToGroup", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -1955,6 +2076,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No linking object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/unlinkFromGroup", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2010,6 +2132,7 @@ void Web::begin() {
       }
       else sendError(server, 400, "No unlinking object supplied.");
     }
+    else sendError(server, 405, "Invalid Http method");
   });
   server.on("/deleteRoom", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2017,7 +2140,7 @@ void Web::begin() {
     uint8_t roomId = 0;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("roomId")) {
-        roomId = atoi(server.arg("roomId").c_str());
+        roomId = argInt(server, "roomId", 0, 255, 255);
       }
       else if (server.hasArg("plain")) {
         LOG_DLN("Deleting a Room");
@@ -2030,10 +2153,10 @@ void Web::begin() {
         else {
           JsonObject obj = doc.as<JsonObject>();
           if (obj.containsKey("roomId")) roomId = obj["roomId"];
-          else sendError(server, 400, "No room id was supplied.");
+          else { sendError(server, 400, "No room id was supplied."); return; }
         }
       }
-      else sendError(server, 400, "No room object supplied.");
+      else { sendError(server, 400, "No room object supplied."); return; }
     }
     SomfyRoom* room = somfy.getRoomById(roomId);
     if (!room) sendError(server, 404, "Room with the specified id not found.");
@@ -2048,7 +2171,7 @@ void Web::begin() {
     uint8_t shadeId = 255;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("shadeId")) {
-        shadeId = atoi(server.arg("shadeId").c_str());
+        shadeId = argInt(server, "shadeId", 0, 255, 255);
       }
       else if (server.hasArg("plain")) {
         LOG_DLN("Deleting a shade");
@@ -2082,7 +2205,7 @@ void Web::begin() {
     uint8_t groupId = 255;
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       if (server.hasArg("groupId")) {
-        groupId = atoi(server.arg("groupId").c_str());
+        groupId = argInt(server, "groupId", 0, 255, 255);
       }
       else if (server.hasArg("plain")) {
         LOG_DLN("Deleting a group");
@@ -2095,7 +2218,7 @@ void Web::begin() {
         else {
           JsonObject obj = doc.as<JsonObject>();
           if (obj.containsKey("groupId")) groupId = obj["groupId"];
-          else sendError(server, 400, "No group id was supplied.");
+          else { sendError(server, 400, "No group id was supplied."); return; }
         }
       }
       else { sendError(server, 400, "No group object supplied."); return; }
@@ -2108,12 +2231,14 @@ void Web::begin() {
     }
     });
   server.on("/updateFirmware", HTTP_POST, []() {
+    bool rejected;
+    bool uploaded = takeUploadResult(&rejected);
     if(!webServer.isAuthenticated(server, true)) return;
-    if(webServer.uploadRejected) {
+    if(rejected) {
       sendError(server, 409, "An update is already in progress");
       return;
     }
-    if(Update.hasError() || !webServer.uploadSuccess) {
+    if(Update.hasError() || !uploaded) {
       sendError(server, 500, "Error updating firmware");
       return;
     }
@@ -2129,30 +2254,32 @@ void Web::begin() {
       }
       else if(upload.status == UPLOAD_FILE_ABORTED) {
         LOG_EF("Upload of %s aborted\n", upload.filename.c_str());
-        Update.abort();
+        webServer.abortFlashUpload();
       }
       else if (upload.status == UPLOAD_FILE_WRITE) {
         /* flashing firmware to ESP*/
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
           Update.printError(Serial);
           LOG_EF("Upload of %s aborted invalid size %d\n", upload.filename.c_str(), upload.currentSize);
-          Update.abort();
+          webServer.abortFlashUpload();
         }
         else webServer.updateUploadDigest(upload.buf, upload.currentSize);
       }
       else if (upload.status == UPLOAD_FILE_END) {
-        if(!webServer.verifyUploadDigest(server)) Update.abort();
+        if(!webServer.verifyUploadDigest(server)) webServer.abortFlashUpload();
         else if (Update.end(true)) { //true to set the size to the current progress
           LOG_IF("Update Success: %u\nRebooting...\n", upload.totalSize);
           webServer.uploadSuccess = true;
         }
         else {
           Update.printError(Serial);
+          webServer.abortFlashUpload();
         }
       }
       esp_task_wdt_reset();
     });
   server.on("/updateShadeConfig", HTTP_POST, []() {
+    bool uploaded = takeUploadResult();
     if(!webServer.isAuthenticated(server, true)) return;
     server.sendHeader("Connection", "close");
     LittleFS.remove("/shades.tmp");
@@ -2160,7 +2287,7 @@ void Web::begin() {
       sendError(server, 409, "Filesystem update in progress");
       return;
     }
-    if(!webServer.uploadSuccess) {
+    if(!uploaded) {
       sendError(server, 400, "Invalid shade configuration file");
       return;
     }
@@ -2176,13 +2303,8 @@ void Web::begin() {
         File fup = LittleFS.open("/shades.tmp", "w");
         fup.close();
       }
-      else if (upload.status == UPLOAD_FILE_WRITE) {
-        File fup = LittleFS.open("/shades.tmp", "a");
-        if(fup) {
-          fup.write(upload.buf, upload.currentSize);
-          fup.close();
-        }
-      }
+      else if (upload.status == UPLOAD_FILE_WRITE) appendShadesTmp(upload);
+      else if (upload.status == UPLOAD_FILE_ABORTED) LittleFS.remove("/shades.tmp"); // le gestionnaire final ne sera pas appelé
       else if (upload.status == UPLOAD_FILE_END) {
         // Le fichier n'est chargé que s'il est valide, puis persisté pour que shades.cfg reflète l'état en mémoire.
         if(somfy.loadShadesFile("/shades.tmp")) {
@@ -2192,13 +2314,15 @@ void Web::begin() {
       }
     });
   server.on("/updateApplication", HTTP_POST, []() {
+    bool rejected;
+    bool uploaded = takeUploadResult(&rejected);
     if(!webServer.isAuthenticated(server, true)) return;
     server.sendHeader("Connection", "close");
-    if(webServer.uploadRejected) {
+    if(rejected) {
       sendError(server, 409, "An update is already in progress");
       return;
     }
-    if(Update.hasError() || !webServer.uploadSuccess) {
+    if(Update.hasError() || !uploaded) {
       sendError(server, 500, "Error updating application");
       return;
     }
@@ -2214,31 +2338,33 @@ void Web::begin() {
       }
       else if(upload.status == UPLOAD_FILE_ABORTED) {
         LOG_EF("Upload of %s aborted\n", upload.filename.c_str());
-        Update.abort();
-        somfy.commit();
+        webServer.abortFlashUpload();
+        webServer.endFilesystemUpload();
       }
       else if (upload.status == UPLOAD_FILE_WRITE) {
         /* flashing littlefs to ESP*/
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
           Update.printError(Serial);
           LOG_EF("Upload of %s aborted invalid size %d\n", upload.filename.c_str(), upload.currentSize);
-          Update.abort();
+          webServer.abortFlashUpload();
+          webServer.endFilesystemUpload();
         }
         else webServer.updateUploadDigest(upload.buf, upload.currentSize);
       }
       else if (upload.status == UPLOAD_FILE_END) {
         if(!webServer.verifyUploadDigest(server)) {
-          Update.abort();
-          somfy.commit();
+          webServer.abortFlashUpload();
+          webServer.endFilesystemUpload();
         }
         else if (Update.end(true)) { //true to set the size to the current progress
           webServer.uploadSuccess = true;
           LOG_IF("Update Success: %u\nRebooting...\n", upload.totalSize);
-          somfy.commit();
+          webServer.endFilesystemUpload();
         }
         else {
-          somfy.commit();
           Update.printError(Serial);
+          webServer.abortFlashUpload();
+          webServer.endFilesystemUpload();
         }
       }
       esp_task_wdt_reset();
@@ -2261,7 +2387,7 @@ void Web::begin() {
     resp.beginObject();
     resp.beginObject("connected");
     resp.addElem("name", settings.WIFI.ssid);
-    resp.addElem("passphrase", settings.WIFI.passphrase);
+    resp.addElem("passphrase", strlen(settings.WIFI.passphrase) > 0 ? SECRET_MASK : ""); // Masquée comme ailleurs.
     resp.addElem("strength", (int32_t)WiFi.RSSI());
     resp.addElem("channel", (int32_t)WiFi.channel());
     resp.endObject();
@@ -2292,7 +2418,13 @@ void Web::begin() {
       JsonObject obj = doc.as<JsonObject>();
       HTTPMethod method = server.method();
       if (method == HTTP_POST || method == HTTP_PUT) {
-        settings.Security.fromJSON(obj);
+        // Réglages appliqués sur une copie : un type sans identifiant valide verrouillerait l'appareil.
+        SecuritySettings sec = settings.Security;
+        if(!sec.fromJSON(obj)) {
+          sendError(server, 400, "Invalid security settings");
+          return;
+        }
+        settings.Security = sec;
         settings.Security.save();
         char token[65];
         webServer.createAPIToken(server.client().remoteIP(), token);
@@ -2304,7 +2436,7 @@ void Web::begin() {
         server.send(200, _encoding_json, g_content);
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2353,7 +2485,7 @@ void Web::begin() {
         resp.endResponse();
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2372,10 +2504,12 @@ void Web::begin() {
     if (method == HTTP_GET || method == HTTP_PUT || method == HTTP_POST) {
       somfy_frame_t frame;
       uint8_t repeats = 0;
+      // Sans commande, frame.cmd (non initialisé) aurait émis un octet de pile quelconque : refusé plus bas.
+      String scmd;
       if (server.hasArg("address")) {
         frame.remoteAddress = atoi(server.arg("address").c_str());
         if (server.hasArg("encKey")) frame.encKey = atoi(server.arg("encKey").c_str());
-        if (server.hasArg("command")) frame.cmd = translateSomfyCommand(server.arg("command"));
+        scmd = server.arg("command");
         if (server.hasArg("rcode")) frame.rollingCode = atoi(server.arg("rcode").c_str());
         if (server.hasArg("repeats")) repeats = atoi(server.arg("repeats").c_str());
       }
@@ -2388,22 +2522,22 @@ void Web::begin() {
         }
         else {
           JsonObject obj = doc.as<JsonObject>();
-          String scmd;
           if (obj.containsKey("address")) frame.remoteAddress = obj["address"];
           if (obj.containsKey("command")) scmd = obj["command"].as<String>();
           if (obj.containsKey("repeats")) repeats = obj["repeats"];
           if (obj.containsKey("rcode")) frame.rollingCode = obj["rcode"];
           if (obj.containsKey("encKey")) frame.encKey = obj["encKey"];
-          frame.cmd = translateSomfyCommand(scmd.c_str());
         }
       }
-      if (frame.remoteAddress > 0 && frame.rollingCode > 0) {
+      if (frame.remoteAddress > 0 && frame.rollingCode > 0 && scmd.length() > 0) {
+        frame.cmd = translateSomfyCommand(scmd);
         somfy.sendFrame(frame, repeats);
         server.send(200, _encoding_json, F("{\"status\":\"SUCCESS\",\"desc\":\"Command Sent\"}"));
       }
       else
-        sendError(server, 400, "No address or rolling code provided");
+        sendError(server, 400, "No address, rolling code or command provided");
     }
+    else sendError(server, 405, "Invalid Http method");
     });
   server.on("/setgeneral", []() {
     if(!webServer.isAuthenticated(server, true)) return;
@@ -2424,19 +2558,22 @@ void Web::begin() {
         // Parse out all the inputs.
         if (obj.containsKey("hostname") || obj.containsKey("ssdpBroadcast") || obj.containsKey("checkForUpdate")) {
           bool checkForUpdate = settings.checkForUpdate;
-          settings.fromJSON(obj);
+          if(!settings.fromJSON(obj)) {
+            sendError(server, 400, "Invalid host name");
+            return;
+          }
           settings.save();
           if(settings.checkForUpdate != checkForUpdate) git.emitUpdateCheck();
           if(obj.containsKey("hostname")) net.updateHostname();
         }
-        if (obj.containsKey("ntpServer") || obj.containsKey("ntpServer")) {
+        if (obj.containsKey("ntpServer") || obj.containsKey("posixZone")) {
           settings.NTP.fromJSON(obj);
           settings.NTP.save();
         }
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set General Settings\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2489,7 +2626,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set Network Settings\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2511,7 +2648,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set Network Settings\"}");
       }
       else {
-        server.send(201, _encoding_json, "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2535,7 +2672,7 @@ void Web::begin() {
         if (obj.containsKey("ssid")) ssid = obj["ssid"].as<String>();
         if (obj.containsKey("passphrase")) passphrase = obj["passphrase"].as<String>();
         if (passphrase.compareTo(SECRET_MASK) == 0) passphrase = settings.WIFI.passphrase;
-        bool reboot;
+        bool reboot = false;
         if (ssid.compareTo(settings.WIFI.ssid) != 0) reboot = true;
         if (passphrase.compareTo(settings.WIFI.passphrase) != 0) reboot = true;
         if (!settings.WIFI.ssidExists(ssid.c_str()) && ssid.length() > 0) {
@@ -2555,7 +2692,7 @@ void Web::begin() {
         }
       }
       else {
-        server.send(201, _encoding_json, "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2592,7 +2729,7 @@ void Web::begin() {
     settings.Ethernet.toJSON(resp);
     resp.endObject();
     resp.beginObject("wifi");
-    settings.WIFI.toJSON(resp);
+    settings.WIFI.toJSON(resp, webServer.hasValidToken(server, true));
     resp.endObject();
     resp.beginObject("ip");
     settings.IP.toJSON(resp);
@@ -2630,7 +2767,7 @@ void Web::begin() {
       LOG_I(F("HTTP Method: "));
       LOG_ILN(server.method());
       if (method == HTTP_POST || method == HTTP_PUT) {
-        mqtt.disconnect();
+        mqtt.reset();
         settings.MQTT.fromJSON(obj);
         settings.MQTT.save();
         JsonResponse resp;
@@ -2648,7 +2785,7 @@ void Web::begin() {
         */
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
     });
@@ -2697,7 +2834,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set room order\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2729,7 +2866,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set shade order\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });
@@ -2761,7 +2898,7 @@ void Web::begin() {
         server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Successfully set group order\"}");
       }
       else {
-        server.send(201, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Invalid HTTP Method: \"}");
+        sendError(server, 405, "Invalid Http method");
       }
     }
   });  
@@ -2801,12 +2938,15 @@ void Web::begin() {
   });
   server.on("/recoverFilesystem", []() {
     if(!webServer.isAuthenticated(server, true)) return;
-    if(git.status == GIT_UPDATING)
+    if(git.status == GIT_UPDATING || git.status == GIT_AWAITING_RECOVERY)
       server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Filesystem is updating.  Please wait!!!\"}");
-    else if(git.status != GIT_STATUS_READY)
+    // GitUpdater::loop() ne tourne qu'avec une connexion établie et le point d'accès de secours fermé.
+    else if(git.status != GIT_STATUS_READY || !net.connected() || net.softAPOpened)
       server.send(200, "application/json", "{\"status\":\"ERROR\",\"desc\":\"Cannot recover file system at this time.\"}");
     else {
-      git.recoverFilesystem();
+      // Le téléchargement (plusieurs dizaines de secondes) se fait dans GitUpdater::loop(), comme une mise
+      // à jour : exécuté ici, il rappelait handleClient() pendant le traitement de cette même requête.
+      git.status = GIT_AWAITING_RECOVERY;
       server.send(200, "application/json", "{\"status\":\"OK\",\"desc\":\"Recovering filesystem from github please wait!!!\"}");
     }
   });

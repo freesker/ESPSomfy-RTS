@@ -82,6 +82,8 @@ enum class tilt_types : byte {
 };
 String translateSomfyCommand(const somfy_commands cmd);
 somfy_commands translateSomfyCommand(const String& string);
+bool validGPIO(int pin, bool output);
+bool validFrequency(float mhz);
 
 #define MAX_TIMINGS 300
 #define MAX_RX_BUFFER 3
@@ -237,6 +239,7 @@ class SomfyRemote {
     somfy_frame_t lastFrame;
     bool flipCommands = false;
     uint16_t lastRollingCode = 0;
+    static bool hideRollingCodes; // Positionné par /discovery hors authentification : toJSON omet lastRollingCode.
     uint8_t flags = 0;
     uint8_t bitLength = 0;
     uint8_t repeats = 1;
@@ -355,6 +358,7 @@ class SomfyShade : public SomfyRemote {
     void setGPIOs();
     void triggerGPIOs(somfy_frame_t &frame);
     bool usesPin(uint8_t pin);
+    void initGPIOs();
     // State Setters
     int8_t p_direction(int8_t dir);
     int8_t p_tiltDirection(int8_t dir);
@@ -525,9 +529,11 @@ class Transceiver {
 class SomfyShadeController {
   protected:
     uint32_t lastCommit = 0;
+    uint32_t commitRetry = 1000; // Délai avant la prochaine tentative de loop(), doublé à chaque échec (max 1 min).
   public:
     bool isDirty = false;
     bool configLoaded = false; // Faux tant qu'aucune configuration valide n'a été chargée : commit() refuse alors d'écraser le fichier.
+    bool mqttPurge = true; // Effacer à la prochaine connexion MQTT les topics des identifiants libres (démarrage, suppression, nouveaux réglages).
     uint32_t startingAddress;
     uint8_t getNextRoomId();
     uint8_t getNextShadeId();
@@ -541,7 +547,7 @@ class SomfyShadeController {
     SomfyRoom *addRoom();
     SomfyRoom *addRoom(JsonObject &obj);
     SomfyShade *addShade();
-    SomfyShade *addShade(JsonObject &obj);
+    SomfyShade *addShade(JsonObject &obj, int8_t *err = nullptr);
     SomfyGroup *addGroup();
     SomfyGroup *addGroup(JsonObject &obj);
     bool deleteRoom(uint8_t roomId);
@@ -567,7 +573,7 @@ class SomfyShadeController {
     uint8_t groupCount();
     void updateGroupFlags();
     void pruneGroupLinks();
-    const char *radioPinConflict(JsonObject &obj);
+    const char *radioPinConflict(JsonObject &root);
     SomfyShade * getShadeById(uint8_t shadeId);
     SomfyRoom * getRoomById(uint8_t roomId);
     SomfyGroup * getGroupById(uint8_t groupId);
